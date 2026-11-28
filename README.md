@@ -43,8 +43,9 @@ legacy cosign tags.
   CycloneDX), attestations (in-toto, SLSA, buildx), vulnerability reports, VEX, Helm charts
 - Tag list with supply chain columns on every registry: **SIGNED** (cosign, Notation),
   **ATTACHED** (SBOM, attestation, VEX, scan reports) and the build time (**CREATED**)
-- Verifies cosign signatures (keyless, Sigstore bundles and legacy `.sig` tags) with
-  [sigstore-go](https://github.com/sigstore/sigstore-go) and shows who signed and when
+- Verifies cosign signatures (keyless or with your public keys, Sigstore bundles and
+  legacy `.sig` tags) with [sigstore-go](https://github.com/sigstore/sigstore-go) and
+  shows who signed and when
 - Push and pull times (**PUSHED**, **PULLED**) where the registry offers them: Harbor and
   Docker Hub; Harbor additionally shows the vulnerability scan summary (**VULNS**)
 - Details are loaded only for the tags you look at, so large repositories stay fast
@@ -128,6 +129,8 @@ beagle localhost:5050/demo/app:v1.0.0     # open a manifest directly
 | `--no-harbor`  | Do not use the Harbor API, even on Harbor             |
 | `--no-verify`  | Do not verify cosign signatures                       |
 | `--sigstore-root <file>` | Verify against this `trusted_root.json` instead of the Sigstore public-good instance |
+| `--key <file>` | Verify key-signed signatures with this public key (repeatable), like `cosign verify --key` |
+| `--insecure-ignore-tlog` | Accept key-signed signatures that are not in a transparency log |
 | `--version`    | Print the version                                     |
 
 Many registries (Docker Hub, GHCR, …) do not expose the catalog API. In that
@@ -158,13 +161,19 @@ referrers, or the tag fallback) and the older `sha256-<hex>.sig` tags.
 | -------- | ------- |
 | `✓ cosign` | At least one signature is valid |
 | `✗ cosign` | Signatures are attached, but none is valid |
-| `? notation` | Attached, but cannot be verified: Notation (not supported yet), signed with a key, or the trusted root or registry was unavailable |
+| `? notation` | Attached, but cannot be verified: Notation (not supported yet), signed with a key not given with `--key`, or the trusted root or registry was unavailable |
 | `… cosign` | Being verified |
 | `• cosign` | Attached, not verified (`--no-verify`, or on Docker Hub until you open the manifest) |
 
+Signatures made with a key (`cosign sign --key`) verify against the public
+keys you pass with `--key cosign.pub`; any of several keys may match. Like
+`cosign verify`, beagle expects them in the transparency log, too; for
+signatures made with `--tlog-upload=false` add `--insecure-ignore-tlog`.
+
 A valid signature proves that the holder of an identity signed the image, not
-that you should trust that identity. The manifest view of an image shows who
-signed it (email or CI workflow, OIDC issuer, source repository and commit)
+that you should trust that identity. The manifest view of an image, a Helm
+chart or any other artifact shows who
+signed it (email, CI workflow or key, OIDC issuer, source repository and commit)
 and when it was logged; the referrer tree has a `VERIFIED` column for every
 signature and signed attestation.
 
@@ -234,7 +243,8 @@ screen: use `:repo demo/app` (or `demo/chart`, `demo/docs`) to get going.
 
 The demo signatures come from a virtual Sigstore instance; `make seed` writes
 its trust root to `bin/demo-trusted-root.json`. `v0.9.0` carries a signature
-from another instance and shows up as invalid.
+from another instance and shows up as invalid. `demo/chart:0.2.0` is signed
+with a key; `make seed` writes its public key to `bin/demo-cosign.pub`.
 
 The dev registries use ports 5050/5051 because macOS' AirPlay Receiver
 occupies port 5000 and answers every request with `403 Forbidden`.
@@ -247,9 +257,9 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
 
 ## Roadmap
 
-1. Signature verification: cosign keyless is done; next are key-based cosign
-   signatures (`--key`), Notation (trust policy and store) and identity
-   policies (trusted signers per repository)
+1. Signature verification: cosign (keyless and `--key`) is done; next are
+   Notation (trust policy and store) and identity policies (trusted signers
+   per repository)
 2. SBOM viewer (packages, licenses), attestation viewer (SLSA provenance) and a
    vulnerability report summary
 3. Config file with registry contexts like kubeconfig (`:ctx`), per-registry

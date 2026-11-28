@@ -20,7 +20,7 @@ run: build ## Run beagle against $(REGISTRY)
 	./bin/$(BINARY) $(REGISTRY)
 
 run-demo: build ## Open $(DEMO_REPO) on $(REGISTRY), trusting the signatures from `make seed`
-	./bin/$(BINARY) --sigstore-root bin/demo-trusted-root.json $(REGISTRY)/$(DEMO_REPO)
+	./bin/$(BINARY) --sigstore-root bin/demo-trusted-root.json --key bin/demo-cosign.pub $(REGISTRY)/$(DEMO_REPO)
 
 test: ## Run unit tests
 	go test ./...

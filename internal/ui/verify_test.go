@@ -39,6 +39,21 @@ func must(t *testing.T) func([]byte, error) []byte {
 	}
 }
 
+// bundleAnn are the annotations cosign v3 puts on signature bundles.
+var bundleAnn = map[string]string{
+	oci.AnnotationSigstoreContent:       "dsse-envelope",
+	oci.AnnotationSigstorePredicateType: oci.PredicateCosignSign,
+}
+
+// pushImage pushes a small image to signed/app.
+func pushImage(r *ocitest.Registry, tag string) ocispec.Descriptor {
+	cfg := r.PushBlob(signedRepo, ocispec.MediaTypeImageConfig, []byte(`{"architecture":"amd64","os":"linux","rootfs":{"type":"layers"}}`))
+	layer := r.PushBlob(signedRepo, ocispec.MediaTypeImageLayerGzip, []byte("layer-"+tag))
+	m := ocispec.Manifest{MediaType: ocispec.MediaTypeImageManifest, Config: cfg, Layers: []ocispec.Descriptor{layer}}
+	m.SchemaVersion = 2
+	return r.PushManifest(signedRepo, tag, ocispec.MediaTypeImageManifest, m)
+}
+
 // signedRegistry adds signed/app with images signed in different ways:
 // good (cosign v3 bundle), legacy (cosign .sig tag), bad (signed by another
 // Sigstore instance), notation and unsigned.
@@ -47,18 +62,7 @@ func signedRegistry(t *testing.T) (*ocitest.Registry, *sigtest.Sigstore) {
 	r := ocitest.New()
 	ocitest.Seed(r)
 	s, other := newSigstore(t), newSigstore(t)
-
-	image := func(tag string) ocispec.Descriptor {
-		cfg := r.PushBlob(signedRepo, ocispec.MediaTypeImageConfig, []byte(`{"architecture":"amd64","os":"linux","rootfs":{"type":"layers"}}`))
-		layer := r.PushBlob(signedRepo, ocispec.MediaTypeImageLayerGzip, []byte("layer-"+tag))
-		m := ocispec.Manifest{MediaType: ocispec.MediaTypeImageManifest, Config: cfg, Layers: []ocispec.Descriptor{layer}}
-		m.SchemaVersion = 2
-		return r.PushManifest(signedRepo, tag, ocispec.MediaTypeImageManifest, m)
-	}
-	bundleAnn := map[string]string{
-		oci.AnnotationSigstoreContent:       "dsse-envelope",
-		oci.AnnotationSigstorePredicateType: oci.PredicateCosignSign,
-	}
+	image := func(tag string) ocispec.Descriptor { return pushImage(r, tag) }
 
 	good := image("good")
 	ocitest.PushArtifact(r, signedRepo, good, bundleType, bundleAnn, bundleType, string(must(t)(s.SignImage(good.Digest, alice, issuer))))
@@ -238,4 +242,48 @@ func TestSignatureVerificationInReferrerTree(t *testing.T) {
 	if screen := h.expect("referrers-off", "signature"); strings.Contains(screen, "VERIFIED") {
 		t.Fatalf("VERIFIED column without verification:\n%s", screen)
 	}
+}
+
+func TestKeySignedVerification(t *testing.T) {
+	r, s := signedRegistry(t)
+	kp, err := sigtest.NewKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := sigverify.ParseKey("cosign.pub", kp.PublicPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyed := pushImage(r, "keyed")
+	ocitest.PushArtifact(r, signedRepo, keyed, bundleType, bundleAnn, bundleType, string(must(t)(s.SignImageWithKey(kp, keyed.Digest, true))))
+
+	// Without the key the signature cannot be checked.
+	h := newHarness(t, r, Options{Repository: signedRepo, Verifier: sigverify.New(s.Material())})
+	if row := row(t, h.expect("no key", "keyed"), "│ keyed "); !strings.Contains(row, "? cosign") {
+		t.Fatalf("keyed row without key = %q", row)
+	}
+	h = newHarness(t, r, Options{Repository: signedRepo, Reference: "keyed", Verifier: sigverify.New(s.Material())})
+	h.expect("manifest without key", "? not verified: signed with a key; pass the public key with --key")
+
+	v := sigverify.New(s.Material(), sigverify.WithKeys(key))
+	h = newHarness(t, r, Options{Repository: signedRepo, Verifier: v})
+	screen := h.expect("with key", "verified via custom trusted root, key cosign.pub")
+	if row := row(t, screen, "│ keyed "); !strings.Contains(row, "✓ cosign") {
+		t.Fatalf("keyed row with key = %q", row)
+	}
+	if row := row(t, screen, "│ good "); !strings.Contains(row, "✓ cosign") {
+		t.Fatalf("keyless signatures still verify with keys configured: %q", row)
+	}
+	h = newHarness(t, r, Options{Repository: signedRepo, Reference: "keyed", Verifier: v})
+	h.expect("manifest with key", "✓ verified (cosign)", "Signed by:", "key cosign.pub", "Logged:")
+
+	// Not just images: a Helm chart signed with a key.
+	chart := ocispec.Descriptor{MediaType: ocispec.MediaTypeImageManifest, Digest: r.Resolve(t, "demo/chart", "0.1.0")}
+	ocitest.PushArtifact(r, "demo/chart", chart, bundleType, bundleAnn, bundleType, string(must(t)(s.SignImageWithKey(kp, chart.Digest, true))))
+	h = newHarness(t, r, Options{Repository: "demo/chart", Reference: "0.1.0", Verifier: v})
+	h.expect("signed chart", "Kind:", "helm-chart", "Signatures:", "✓ verified (cosign)", "key cosign.pub")
+
+	// The fixture's placeholder bundles do not verify.
+	h = newHarness(t, r, Options{Repository: "demo/app", Reference: "v1.0.0", Verifier: v})
+	h.expect("signed index with fake fixture signatures", "Signatures:", "✗ invalid")
 }

@@ -214,7 +214,30 @@ func TestSetupVerification(t *testing.T) {
 	if _, _, _, err := runSetup(t, "--sigstore-root", filepath.Join(t.TempDir(), "missing.json"), host); err == nil {
 		t.Fatal("a missing trusted root should fail")
 	}
-	if _, _, _, err := runSetup(t, "--no-verify", "--sigstore-root", path, host); err == nil || !strings.Contains(err.Error(), "exclude each other") {
+	if _, _, _, err := runSetup(t, "--no-verify", "--sigstore-root", path, host); err == nil || !strings.Contains(err.Error(), "--no-verify excludes") {
 		t.Fatalf("conflicting flags: %v", err)
+	}
+
+	kp, err := sigtest.NewKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "cosign.pub")
+	if err := os.WriteFile(keyPath, kp.PublicPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts, _, _, err = runSetup(t, "--key", keyPath, "--key", keyPath, "--insecure-ignore-tlog", host)
+	if err != nil || opts.Verifier.Source() != "Sigstore public good, key cosign.pub, cosign.pub" {
+		t.Fatalf("--key: err=%v source=%q", err, opts.Verifier.Source())
+	}
+	opts, _, _, err = runSetup(t, "--sigstore-root", path, "--key", keyPath, host)
+	if err != nil || opts.Verifier.Source() != "trusted_root.json, key cosign.pub" {
+		t.Fatalf("--sigstore-root with --key: err=%v", err)
+	}
+	if _, _, _, err := runSetup(t, "--key", filepath.Join(t.TempDir(), "missing.pub"), host); err == nil || !strings.Contains(err.Error(), "--key") {
+		t.Fatalf("missing key: %v", err)
+	}
+	if _, _, _, err := runSetup(t, "--no-verify", "--key", keyPath, host); err == nil {
+		t.Fatal("--no-verify with --key should fail")
 	}
 }
