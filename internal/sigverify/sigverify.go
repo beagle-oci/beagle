@@ -2,10 +2,14 @@
 // bundles as written by cosign v2 (--new-bundle-format) and v3, and the
 // legacy layout with sha256-<hex>.sig tags.
 //
-// A verified signature has a valid Fulcio certificate chain, a valid
-// certificate transparency proof, a transparency log entry and a signature
-// over the subject digest. Who signed is reported, not judged: the caller
-// shows the identity and leaves the trust decision to the user.
+// A verified keyless signature has a valid Fulcio certificate chain, a
+// valid certificate transparency proof, a transparency log entry and a
+// signature over the subject digest. Who signed is reported, not judged: the
+// caller shows the identity and leaves the trust decision to the user.
+//
+// Signatures made with a key verify against the public keys given with
+// WithKeys, like cosign verify --key; they need a transparency log entry
+// unless WithoutTlogForKeys is set.
 package sigverify
 
 import (
@@ -74,6 +78,8 @@ type Result struct {
 	// Signer is the identity in the signing certificate: an email address
 	// or a URI such as a CI workflow.
 	Signer string
+	// Key names the public key a key-signed signature verified with.
+	Key string
 	// Issuer is the OIDC issuer that vouched for Signer.
 	Issuer string
 	// SourceRepository and SourceRevision are set for CI identities, e.g.
@@ -126,77 +132,162 @@ const errorRetry = time.Minute
 // Verifier checks signatures against Sigstore trusted material. It is safe
 // for concurrent use and loads the trusted material on first use.
 type Verifier struct {
-	source string
-	load   func() (root.TrustedMaterial, error)
-	now    func() time.Time
+	source     string
+	load       func() (root.TrustedMaterial, error)
+	now        func() time.Time
+	keys       []Key
+	ignoreTlog bool
 
-	mu       sync.Mutex
-	verifier *verify.Verifier
-	err      error
-	failedAt time.Time
+	mu           sync.Mutex
+	material     root.TrustedMaterial
+	verifier     *verify.Verifier
+	keyVerifiers []*verify.Verifier
+	err          error
+	failedAt     time.Time
+}
+
+// Option configures a Verifier.
+type Option func(*Verifier)
+
+// WithKeys verifies key-signed signatures against these public keys, like
+// cosign verify --key. A signature is valid if any of them verifies it.
+func WithKeys(keys ...Key) Option {
+	return func(v *Verifier) { v.keys = append(v.keys, keys...) }
+}
+
+// WithoutTlogForKeys accepts key-signed signatures without a transparency
+// log entry, like cosign verify --insecure-ignore-tlog. Their signing time
+// is then unknown and the trusted root is not needed for them.
+func WithoutTlogForKeys() Option {
+	return func(v *Verifier) { v.ignoreTlog = true }
 }
 
 // New verifies against the given trusted material.
-func New(material root.TrustedMaterial) *Verifier {
-	return newVerifier("custom trusted root", func() (root.TrustedMaterial, error) { return material, nil })
+func New(material root.TrustedMaterial, opts ...Option) *Verifier {
+	return newVerifier("custom trusted root", func() (root.TrustedMaterial, error) { return material, nil }, opts)
 }
 
 // NewPublicGood verifies against the Sigstore public-good instance, the one
 // cosign uses by default. The trusted root is fetched and verified via TUF
 // on first use and cached in ~/.sigstore/root, shared with cosign.
-func NewPublicGood() *Verifier {
+func NewPublicGood(opts ...Option) *Verifier {
 	return newVerifier("Sigstore public good", func() (root.TrustedMaterial, error) {
 		return root.FetchTrustedRootWithOptions(tuf.DefaultOptions().WithCacheValidity(1))
-	})
+	}, opts)
 }
 
 // NewFromFile verifies against a trusted_root.json, e.g. of a private
 // Sigstore instance or for offline use.
-func NewFromFile(path string) (*Verifier, error) {
+func NewFromFile(path string, opts ...Option) (*Verifier, error) {
 	tr, err := root.NewTrustedRootFromPath(path)
 	if err != nil {
 		return nil, fmt.Errorf("read trusted root: %w", err)
 	}
-	v := New(tr)
+	v := New(tr, opts...)
 	v.source = filepath.Base(path)
 	return v, nil
 }
 
-func newVerifier(source string, load func() (root.TrustedMaterial, error)) *Verifier {
-	return &Verifier{source: source, load: load, now: time.Now}
+func newVerifier(source string, load func() (root.TrustedMaterial, error), opts []Option) *Verifier {
+	v := &Verifier{source: source, load: load, now: time.Now}
+	for _, o := range opts {
+		o(v)
+	}
+	return v
 }
 
-// Source names the trusted material, e.g. "Sigstore public good".
-func (v *Verifier) Source() string { return v.source }
+// Source names the trusted material, e.g. "Sigstore public good" or
+// "Sigstore public good, key cosign.pub".
+func (v *Verifier) Source() string {
+	if len(v.keys) == 0 {
+		return v.source
+	}
+	names := make([]string, len(v.keys))
+	for i, k := range v.keys {
+		names[i] = k.Name
+	}
+	return v.source + ", key " + strings.Join(names, ", ")
+}
 
-// sigstoreVerifier returns the sigstore-go verifier, loading the trusted
-// material the first time. Failures are cached for errorRetry.
+// trustedMaterial loads the trusted root the first time; v.mu must be
+// held. Failures are cached for errorRetry.
+func (v *Verifier) trustedMaterial() (root.TrustedMaterial, error) {
+	if v.material != nil {
+		return v.material, nil
+	}
+	if v.err != nil && v.now().Sub(v.failedAt) < errorRetry {
+		return nil, v.err
+	}
+	material, err := v.load()
+	if err != nil {
+		v.err, v.failedAt = fmt.Errorf("trusted root unavailable: %w", err), v.now()
+		return nil, v.err
+	}
+	v.material = material
+	return material, nil
+}
+
+// sigstoreVerifier returns the sigstore-go verifier for keyless signatures.
 func (v *Verifier) sigstoreVerifier() (*verify.Verifier, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.verifier != nil {
 		return v.verifier, nil
 	}
-	if v.err != nil && v.now().Sub(v.failedAt) < errorRetry {
-		return nil, v.err
-	}
-	material, err := v.load()
-	if err == nil {
-		// Like cosign: a transparency log entry and a trusted time from the
-		// log or a timestamp authority are required, and certificate
-		// transparency proofs (SCTs) wherever the instance runs a CT log, as
-		// the public-good instance does.
-		opts := []verify.VerifierOption{verify.WithTransparencyLog(1), verify.WithObserverTimestamps(1)}
-		if len(material.CTLogs()) > 0 {
-			opts = append(opts, verify.WithSignedCertificateTimestamps(1))
-		}
-		v.verifier, err = verify.NewVerifier(material, opts...)
-	}
+	material, err := v.trustedMaterial()
 	if err != nil {
-		v.err, v.failedAt = fmt.Errorf("trusted root unavailable: %w", err), v.now()
-		return nil, v.err
+		return nil, err
+	}
+	// Like cosign: a transparency log entry and a trusted time from the log
+	// or a timestamp authority are required, and certificate transparency
+	// proofs (SCTs) wherever the instance runs a CT log, as the public-good
+	// instance does.
+	opts := []verify.VerifierOption{verify.WithTransparencyLog(1), verify.WithObserverTimestamps(1)}
+	if len(material.CTLogs()) > 0 {
+		opts = append(opts, verify.WithSignedCertificateTimestamps(1))
+	}
+	if v.verifier, err = verify.NewVerifier(material, opts...); err != nil {
+		return nil, err
 	}
 	return v.verifier, nil
+}
+
+// keyVerifier returns one sigstore-go verifier per configured key. They
+// check the transparency log entry against the trusted root unless
+// ignoreTlog is set.
+func (v *Verifier) keyVerifier() ([]*verify.Verifier, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.keyVerifiers != nil {
+		return v.keyVerifiers, nil
+	}
+	opts := []verify.VerifierOption{verify.WithNoObserverTimestamps()}
+	var tlog root.TrustedMaterial
+	if !v.ignoreTlog {
+		material, err := v.trustedMaterial()
+		if err != nil {
+			return nil, err
+		}
+		tlog = material
+		opts = []verify.VerifierOption{verify.WithTransparencyLog(1), verify.WithObserverTimestamps(1)}
+	}
+	verifiers := make([]*verify.Verifier, len(v.keys))
+	for i, k := range v.keys {
+		key := root.NewExpiringKey(k.verifier, time.Time{}, time.Time{})
+		// cosign's key hints vary; with one key per verifier the hint does
+		// not matter.
+		var material root.TrustedMaterial = root.NewTrustedPublicKeyMaterial(
+			func(string) (root.TimeConstrainedVerifier, error) { return key, nil })
+		if tlog != nil {
+			material = root.TrustedMaterialCollection{tlog, material}
+		}
+		var err error
+		if verifiers[i], err = verify.NewVerifier(material, opts...); err != nil {
+			return nil, err
+		}
+	}
+	v.keyVerifiers = verifiers
+	return verifiers, nil
 }
 
 // VerifyBundle verifies a Sigstore bundle for the manifest digest subject.
@@ -264,38 +355,45 @@ func (v *Verifier) VerifyLegacy(payload []byte, annotations map[string]string, s
 	if err != nil || len(sig) == 0 {
 		return res.invalid("missing or malformed signature annotation")
 	}
-	if strings.TrimSpace(annotations[annotationCertificate]) == "" {
-		return res.unverified("signed with a key, not a Sigstore certificate")
+	keyed := strings.TrimSpace(annotations[annotationCertificate]) == ""
+	material := &protobundle.VerificationMaterial{}
+	if keyed {
+		if len(v.keys) == 0 {
+			return res.unverified(errNoKey)
+		}
+		material.Content = &protobundle.VerificationMaterial_PublicKey{PublicKey: &protocommon.PublicKeyIdentifier{}}
+	} else {
+		certs, err := parseCertificates(annotations[annotationCertificate] + "\n" + annotations[annotationChain])
+		if err != nil {
+			return res.invalid("cannot parse certificate: %v", err)
+		}
+		chain := make([]*protocommon.X509Certificate, len(certs))
+		for i, c := range certs {
+			chain[i] = &protocommon.X509Certificate{RawBytes: c.Raw}
+		}
+		material.Content = &protobundle.VerificationMaterial_X509CertificateChain{
+			X509CertificateChain: &protocommon.X509CertificateChain{Certificates: chain},
+		}
 	}
-	certs, err := parseCertificates(annotations[annotationCertificate] + "\n" + annotations[annotationChain])
-	if err != nil {
-		return res.invalid("cannot parse certificate: %v", err)
-	}
-	if annotations[annotationBundle] == "" {
+	switch {
+	case annotations[annotationBundle] != "":
+		tle, err := legacyLogEntry(annotations[annotationBundle])
+		if err != nil {
+			return res.invalid("cannot parse transparency log entry: %v", err)
+		}
+		material.TlogEntries = []*protorekor.TransparencyLogEntry{tle}
+	case !keyed:
 		return res.invalid("not recorded in a transparency log")
 	}
-	tle, err := legacyLogEntry(annotations[annotationBundle])
-	if err != nil {
-		return res.invalid("cannot parse transparency log entry: %v", err)
-	}
 
-	chain := make([]*protocommon.X509Certificate, len(certs))
-	for i, c := range certs {
-		chain[i] = &protocommon.X509Certificate{RawBytes: c.Raw}
-	}
 	sum := sha256.Sum256(payload)
 	mediaType, err := bundle.MediaTypeString("0.1")
 	if err != nil {
 		return res.invalid("%v", err)
 	}
 	b, err := bundle.NewBundle(&protobundle.Bundle{
-		MediaType: mediaType,
-		VerificationMaterial: &protobundle.VerificationMaterial{
-			Content: &protobundle.VerificationMaterial_X509CertificateChain{
-				X509CertificateChain: &protocommon.X509CertificateChain{Certificates: chain},
-			},
-			TlogEntries: []*protorekor.TransparencyLogEntry{tle},
-		},
+		MediaType:            mediaType,
+		VerificationMaterial: material,
 		Content: &protobundle.Bundle_MessageSignature{MessageSignature: &protocommon.MessageSignature{
 			MessageDigest: &protocommon.HashOutput{Algorithm: protocommon.HashAlgorithm_SHA2_256, Digest: sum[:]},
 			Signature:     sig,
@@ -382,7 +480,7 @@ func (v *Verifier) verifyEntity(e verify.SignedEntity, artifact verify.ArtifactP
 		return res.invalid("%v", err)
 	}
 	if content.Certificate() == nil {
-		return res.unverified("signed with a key, not a Sigstore certificate")
+		return v.verifyWithKeys(e, artifact, res)
 	}
 	sv, err := v.sigstoreVerifier()
 	if err != nil {
@@ -392,6 +490,43 @@ func (v *Verifier) verifyEntity(e verify.SignedEntity, artifact verify.ArtifactP
 	if err != nil {
 		return res.invalid("%v", err)
 	}
+	return res.verified(e, out)
+}
+
+// errNoKey is the reason for key-signed signatures without --key.
+const errNoKey = "signed with a key; pass the public key with --key"
+
+// verifyWithKeys verifies a key-signed entity with each configured key.
+func (v *Verifier) verifyWithKeys(e verify.SignedEntity, artifact verify.ArtifactPolicyOption, res Result) Result {
+	if len(v.keys) == 0 {
+		return res.unverified(errNoKey)
+	}
+	if !v.ignoreTlog {
+		if entries, err := e.TlogEntries(); err == nil && len(entries) == 0 {
+			return res.unverified("not recorded in a transparency log; accept that with --insecure-ignore-tlog")
+		}
+	}
+	verifiers, err := v.keyVerifier()
+	if err != nil {
+		return res.unverified("%v", err)
+	}
+	var last error
+	for i, kv := range verifiers {
+		out, err := kv.Verify(e, verify.NewPolicy(artifact, verify.WithKey()))
+		if err == nil {
+			res.Key = v.keys[i].Name
+			return res.verified(e, out)
+		}
+		last = err
+	}
+	if len(v.keys) == 1 {
+		return res.invalid("does not verify with key %s: %v", v.keys[0].Name, last)
+	}
+	return res.invalid("does not verify with any of %d keys: %v", len(v.keys), last)
+}
+
+// verified fills a verified result from sigstore-go's verification output.
+func (res Result) verified(e verify.SignedEntity, out *verify.VerificationResult) Result {
 	res.Status, res.Reason = Verified, ""
 	if out.Signature != nil && out.Signature.Certificate != nil {
 		c := out.Signature.Certificate

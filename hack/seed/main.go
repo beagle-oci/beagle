@@ -6,7 +6,8 @@
 // The signatures are real, made by a virtual Sigstore instance. Its trusted
 // root is written to bin/demo-trusted-root.json; pass it to beagle with
 // --sigstore-root (make run-demo) to see them verified. v0.9.0 carries a
-// signature from another instance, which shows up as invalid.
+// signature from another instance, which shows up as invalid. chart:0.2.0 is
+// signed with a key whose public half goes to bin/demo-cosign.pub (--key).
 //
 // Usage:
 //
@@ -42,6 +43,7 @@ func main() {
 	plainHTTP := flag.Bool("plain-http", true, "use HTTP instead of HTTPS")
 	prefix := flag.String("prefix", "demo", "repository namespace")
 	trustedRoot := flag.String("trusted-root", "bin/demo-trusted-root.json", "where to write the trusted root of the demo signatures")
+	publicKey := flag.String("public-key", "bin/demo-cosign.pub", "where to write the public key of the demo key signature")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: seed [flags] <registry>")
 		flag.PrintDefaults()
@@ -55,14 +57,21 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	s := &seeder{host: flag.Arg(0), plainHTTP: *plainHTTP, prefix: *prefix, sigstore: sigstore}
+	key, err := sigtest.NewKeyPair()
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := &seeder{host: flag.Arg(0), plainHTTP: *plainHTTP, prefix: *prefix, sigstore: sigstore, key: key}
 	if err := s.run(context.Background()); err != nil {
 		log.Fatal(err)
 	}
 	if err := writeTrustedRoot(sigstore, *trustedRoot); err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("wrote the demo trusted root to %s, try: make run-demo", *trustedRoot)
+	if err := writeFile(*publicKey, key.PublicPEM); err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("wrote the demo trusted root to %s and the demo key to %s, try: make run-demo", *trustedRoot, *publicKey)
 }
 
 // Identities of the demo signatures.
@@ -83,6 +92,7 @@ type seeder struct {
 	prefix    string
 	client    *auth.Client
 	sigstore  *sigtest.Sigstore
+	key       *sigtest.KeyPair
 }
 
 func writeTrustedRoot(s *sigtest.Sigstore, path string) error {
@@ -90,6 +100,10 @@ func writeTrustedRoot(s *sigtest.Sigstore, path string) error {
 	if err != nil {
 		return err
 	}
+	return writeFile(path, data)
+}
+
+func writeFile(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -226,12 +240,21 @@ func (s *seeder) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var latestChart ocispec.Descriptor
 	for _, v := range []string{"0.1.0", "0.2.0"} {
-		if err := pushChart(ctx, chart, v); err != nil {
+		if latestChart, err = pushChart(ctx, chart, v); err != nil {
 			return err
 		}
 	}
-	log.Printf("pushed %s/%s/chart:0.1.0 and 0.2.0", s.host, s.prefix)
+	// Charts are often signed with a key: cosign sign --key.
+	chartSig, err := s.sigstore.SignImageWithKey(s.key, latestChart.Digest, true)
+	if err != nil {
+		return err
+	}
+	if _, err := attach(ctx, chart, latestChart, bundleType, bundleAnnotations(predicateCosignSign), bundleType, string(chartSig)); err != nil {
+		return err
+	}
+	log.Printf("pushed %s/%s/chart:0.1.0 and 0.2.0 (signed with a key)", s.host, s.prefix)
 
 	docs, err := s.repo("docs")
 	if err != nil {
@@ -358,24 +381,24 @@ func pushLegacyCosign(ctx context.Context, r *remote.Repository, tag, layerType,
 	return r.Tag(ctx, d, tag)
 }
 
-func pushChart(ctx context.Context, r *remote.Repository, version string) error {
+func pushChart(ctx context.Context, r *remote.Repository, version string) (ocispec.Descriptor, error) {
 	cfg := fmt.Sprintf(`{"name":"demo","version":"%s","apiVersion":"v2","description":"A demo chart"}`, version)
 	config, err := pushBlob(ctx, r, "application/vnd.cncf.helm.config.v1+json", []byte(cfg), "")
 	if err != nil {
-		return err
+		return ocispec.Descriptor{}, err
 	}
 	layer, err := pushBlob(ctx, r, "application/vnd.cncf.helm.chart.content.v1.tar+gzip", []byte("not really a chart "+version), "demo-"+version+".tgz")
 	if err != nil {
-		return err
+		return ocispec.Descriptor{}, err
 	}
 	d, err := oras.PackManifest(ctx, r, oras.PackManifestVersion1_1, "", oras.PackManifestOptions{
 		ConfigDescriptor: &config,
 		Layers:           []ocispec.Descriptor{layer},
 	})
 	if err != nil {
-		return err
+		return ocispec.Descriptor{}, err
 	}
-	return r.Tag(ctx, d, version)
+	return d, r.Tag(ctx, d, version)
 }
 
 func spdxDocument() string {

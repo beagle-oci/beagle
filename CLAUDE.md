@@ -41,7 +41,7 @@ make registry              # in-memory olareg registry on :5050 (referrers API)
 make registry-noreferrers  # olareg on :5051 without referrers API (tag fallback)
 make seed                  # push demo content to localhost:5050 (REGISTRY=... to override)
 make run                   # build and run against localhost:5050
-make run-demo              # open demo/app, trusting the demo signatures (bin/demo-trusted-root.json)
+make run-demo              # open demo/app, trusting the demo signatures and key (bin/demo-*)
 ```
 
 olareg has no catalog API (`/v2/_catalog` answers 404), so beagle starts on
@@ -139,10 +139,15 @@ install.sh           curl | sh installer for GitHub release binaries
   from `--sigstore-root`; SCTs are required whenever it lists CT logs.
   `ui.Options.Verifier == nil` (`--no-verify`) turns verification off. The tag
   list verifies visible rows after their attachments load (not on Docker Hub),
-  the manifest view verifies the image's or the signature's own signatures,
+  the manifest view verifies a signature or attestation itself, or the
+  signatures attached to anything else (image, index, chart, SBOM, artifact),
   the referrer tree every signature and Sigstore-bundle attestation.
-- Notation and key-based cosign signatures are reported as unverified until
-  they are supported.
+- Key-signed cosign signatures verify against `sigverify.WithKeys` (`--key`),
+  one sigstore-go verifier per key with the key as trusted public key
+  material (hints are ignored) plus the trusted root for the transparency
+  log; `WithoutTlogForKeys` (`--insecure-ignore-tlog`) drops the log
+  requirement and the need for the trusted root. `Result.Key` names the key.
+- Notation signatures are reported as unverified until they are supported.
 
 ## Testing
 
@@ -161,7 +166,8 @@ install.sh           curl | sh installer for GitHub release binaries
   startup (flags, ping, auth errors, Harbor detection) is tested too.
 - Signatures in tests come from `sigtest` (sigstore-go's virtual Sigstore:
   Fulcio, Rekor, TSA in memory): `SignImage` (cosign v3 bundle), `Attest`,
-  `SignMessage`, `SignLegacy` (.sig payload + annotations). Verify them with
+  `SignMessage`, `SignLegacy` (.sig payload + annotations), and with a
+  `NewKeyPair`: `SignImageWithKey`, `SignLegacyWithKey`. Verify them with
   `sigverify.New(s.Material())`; a second `sigtest.New()` gives an untrusted
   instance for invalid signatures. `internal/ui/verify_test.go` pushes signed
   images to `ocitest` (`signedRegistry`).

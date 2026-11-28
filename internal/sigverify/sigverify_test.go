@@ -200,7 +200,7 @@ func TestTrustedRootUnavailable(t *testing.T) {
 			return nil, errors.New("offline")
 		}
 		return s.Material(), nil
-	})
+	}, nil)
 	v.now = func() time.Time { return now }
 
 	if r := v.VerifyBundle(b, subject); r.Status != Unverified || !strings.Contains(r.Reason, "trusted root unavailable: offline") {
@@ -351,5 +351,124 @@ func TestSignaturesFromRegistry(t *testing.T) {
 	f.err = errors.New("network down")
 	if r := v.Signature(context.Background(), f, "repo", subject, ref("sha256:good")); r.Status != Unverified || !strings.Contains(r.Reason, "network down") {
 		t.Errorf("blob fetch error: %v %q", r.Status, r.Reason)
+	}
+}
+
+func newKey(t *testing.T) (*sigtest.KeyPair, Key) {
+	t.Helper()
+	kp, err := sigtest.NewKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := ParseKey("cosign.pub", kp.PublicPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return kp, k
+}
+
+func TestVerifyKeySignedBundle(t *testing.T) {
+	s := newSigstore(t)
+	kp, key := newKey(t)
+	_, otherKey := newKey(t)
+	otherKey.Name = "other.pub"
+	logged := must[[]byte](t)(s.SignImageWithKey(kp, subject, true))
+	unlogged := must[[]byte](t)(s.SignImageWithKey(kp, subject, false))
+
+	r := New(s.Material(), WithKeys(key)).VerifyBundle(logged, subject)
+	if r.Status != Verified || r.Key != "cosign.pub" || r.Signer != "" || r.Time.IsZero() || r.LogIndex < 0 {
+		t.Fatalf("logged key signature: %+v", r)
+	}
+	if r.PredicateType != oci.PredicateCosignSign {
+		t.Errorf("predicate %q", r.PredicateType)
+	}
+	if r := New(s.Material(), WithKeys(otherKey, key)).VerifyBundle(logged, subject); r.Status != Verified || r.Key != "cosign.pub" {
+		t.Errorf("second of two keys: %v %q %s", r.Status, r.Key, r.Reason)
+	}
+	if r := New(s.Material(), WithKeys(otherKey)).VerifyBundle(logged, subject); r.Status != Invalid || !strings.Contains(r.Reason, "key other.pub") {
+		t.Errorf("wrong key: %v %q", r.Status, r.Reason)
+	}
+	if r := New(s.Material(), WithKeys(otherKey, otherKey)).VerifyBundle(logged, subject); r.Status != Invalid || !strings.Contains(r.Reason, "any of 2 keys") {
+		t.Errorf("wrong keys: %v %q", r.Status, r.Reason)
+	}
+	if r := New(s.Material(), WithKeys(key)).VerifyBundle(logged, digest.FromString("other")); r.Status != Invalid {
+		t.Errorf("other subject: %v", r.Status)
+	}
+	if r := New(newSigstore(t).Material(), WithKeys(key)).VerifyBundle(logged, subject); r.Status != Invalid {
+		t.Errorf("entry in an untrusted log: %v", r.Status)
+	}
+	if r := New(s.Material()).VerifyBundle(logged, subject); r.Status != Unverified || r.Reason != errNoKey {
+		t.Errorf("without keys: %v %q", r.Status, r.Reason)
+	}
+
+	if r := New(s.Material(), WithKeys(key)).VerifyBundle(unlogged, subject); r.Status != Unverified || !strings.Contains(r.Reason, "--insecure-ignore-tlog") {
+		t.Errorf("unlogged without --insecure-ignore-tlog: %v %q", r.Status, r.Reason)
+	}
+	// Without a log the trusted root is not needed at all.
+	offline := newVerifier("keys only", func() (root.TrustedMaterial, error) { return nil, errors.New("offline") },
+		[]Option{WithKeys(key), WithoutTlogForKeys()})
+	if r := offline.VerifyBundle(unlogged, subject); r.Status != Verified || r.Key != "cosign.pub" || !r.Time.IsZero() {
+		t.Errorf("unlogged with --insecure-ignore-tlog: %+v", r)
+	}
+	if r := New(s.Material(), WithKeys(key)).VerifyBundle(logged, subject); r.Status != Verified {
+		t.Errorf("logged: %v %s", r.Status, r.Reason)
+	}
+	failing := newVerifier("broken", func() (root.TrustedMaterial, error) { return nil, errors.New("offline") }, []Option{WithKeys(key)})
+	if r := failing.VerifyBundle(logged, subject); r.Status != Unverified || !strings.Contains(r.Reason, "trusted root unavailable") {
+		t.Errorf("logged, trusted root unavailable: %v %q", r.Status, r.Reason)
+	}
+}
+
+func TestVerifyKeySignedLegacy(t *testing.T) {
+	s := newSigstore(t)
+	kp, key := newKey(t)
+	v := New(s.Material(), WithKeys(key))
+
+	payload, ann, err := s.SignLegacyWithKey(kp, subject, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := v.VerifyLegacy(payload, ann, subject); r.Status != Verified || r.Key != "cosign.pub" || r.LogIndex < 0 {
+		t.Fatalf("logged legacy key signature: %+v", r)
+	}
+	if r := New(s.Material()).VerifyLegacy(payload, ann, subject); r.Status != Unverified || r.Reason != errNoKey {
+		t.Errorf("without keys: %v %q", r.Status, r.Reason)
+	}
+	_, other := newKey(t)
+	if r := New(s.Material(), WithKeys(other)).VerifyLegacy(payload, ann, subject); r.Status != Invalid {
+		t.Errorf("wrong key: %v %q", r.Status, r.Reason)
+	}
+
+	payload, ann, err = s.SignLegacyWithKey(kp, subject, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := v.VerifyLegacy(payload, ann, subject); r.Status != Unverified || !strings.Contains(r.Reason, "transparency log") {
+		t.Errorf("unlogged: %v %q", r.Status, r.Reason)
+	}
+	if r := New(s.Material(), WithKeys(key), WithoutTlogForKeys()).VerifyLegacy(payload, ann, subject); r.Status != Verified {
+		t.Errorf("unlogged with --insecure-ignore-tlog: %v %q", r.Status, r.Reason)
+	}
+}
+
+func TestKeys(t *testing.T) {
+	kp, _ := newKey(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "release.pub")
+	if err := os.WriteFile(path, kp.PublicPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	k, err := LoadKey(path)
+	if err != nil || k.Name != "release.pub" {
+		t.Fatalf("LoadKey: %v %q", err, k.Name)
+	}
+	if _, err := LoadKey(filepath.Join(dir, "missing.pub")); err == nil {
+		t.Error("missing key file should fail")
+	}
+	if _, err := ParseKey("bad.pub", []byte("not a key")); err == nil || !strings.Contains(err.Error(), "bad.pub") {
+		t.Errorf("malformed key: %v", err)
+	}
+	if got := New(nil, WithKeys(k, k)).Source(); got != "custom trusted root, key release.pub, release.pub" {
+		t.Errorf("source %q", got)
 	}
 }

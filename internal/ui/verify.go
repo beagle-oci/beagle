@@ -73,17 +73,17 @@ func signatureSubject(m *oci.Manifest, reference string) (digest.Digest, bool) {
 }
 
 // startVerify verifies what the manifest view shows, if verification is on:
-// the signatures attached to an image or index, or the signature or
-// attestation itself.
+// a signature or attestation itself, or the signatures attached to anything
+// else (image, index, Helm chart, SBOM, other artifacts).
 func (v *manifestView) startVerify(e *env) tea.Cmd {
 	m := v.manifest
-	if e.verifier == nil || m == nil {
+	if e.verifier == nil || m == nil || v.kind == oci.KindReferrersIndex {
 		return nil
 	}
 	id, repo := v.id(), v.repo
 	var run func(ctx context.Context) manifestVerifiedMsg
 	switch v.kind {
-	case oci.KindImage, oci.KindIndex:
+	default:
 		v.verification = &verification{label: "Signatures"}
 		run = func(ctx context.Context) manifestVerifiedMsg {
 			refs, err := attachedSignatures(ctx, e.client, repo, m.Descriptor)
@@ -109,8 +109,6 @@ func (v *manifestView) startVerify(e *env) tea.Cmd {
 			}
 			return manifestVerifiedMsg{viewID: id, result: e.verifier.Manifest(ctx, e.client, repo, subject, m)}
 		}
-	default:
-		return nil
 	}
 	v.verification.state = stateLoading
 	return func() tea.Msg {
@@ -148,7 +146,10 @@ func (vf *verification) fields() []summaryField {
 	if r.Status != sigverify.Verified {
 		return out
 	}
-	if r.Signer != "" {
+	switch {
+	case r.Key != "":
+		out = append(out, summaryField{label: "Signed by", value: "key " + r.Key})
+	case r.Signer != "":
 		signer := r.Signer
 		if r.Issuer != "" {
 			signer += "  (" + r.Issuer + ")"

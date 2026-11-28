@@ -72,6 +72,9 @@ func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
 	noHarbor := fs.Bool("no-harbor", false, "do not use the Harbor API, even if the registry is Harbor")
 	noVerify := fs.Bool("no-verify", false, "do not verify cosign signatures")
 	sigstoreRoot := fs.String("sigstore-root", "", "verify against this `trusted_root.json` instead of the Sigstore public-good instance")
+	var keys keyFiles
+	fs.Var(&keys, "key", "verify key-signed cosign signatures with this public `key` file (repeatable)")
+	ignoreTlog := fs.Bool("insecure-ignore-tlog", false, "accept key-signed signatures without a transparency log entry")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -88,7 +91,7 @@ func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
 		return ui.Options{}, errors.New("expected exactly one registry argument")
 	}
 
-	verifier, err := newVerifier(*noVerify, *sigstoreRoot)
+	verifier, err := newVerifier(*noVerify, *sigstoreRoot, keys, *ignoreTlog)
 	if err != nil {
 		return ui.Options{}, err
 	}
@@ -130,19 +133,37 @@ func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
 	}, nil
 }
 
+// keyFiles collects repeated --key flags.
+type keyFiles []string
+
+func (k *keyFiles) String() string     { return strings.Join(*k, ",") }
+func (k *keyFiles) Set(v string) error { *k = append(*k, v); return nil }
+
 // newVerifier sets up cosign signature verification: against the Sigstore
-// public-good instance by default, a trusted_root.json if given, or not at
-// all.
-func newVerifier(disabled bool, trustedRoot string) (*sigverify.Verifier, error) {
-	switch {
-	case disabled && trustedRoot != "":
-		return nil, errors.New("--no-verify and --sigstore-root exclude each other")
-	case disabled:
+// public-good instance by default or a trusted_root.json if given, plus
+// public keys for key-signed signatures; or not at all.
+func newVerifier(disabled bool, trustedRoot string, keys []string, ignoreTlog bool) (*sigverify.Verifier, error) {
+	if disabled {
+		if trustedRoot != "" || len(keys) > 0 || ignoreTlog {
+			return nil, errors.New("--no-verify excludes --sigstore-root, --key and --insecure-ignore-tlog")
+		}
 		return nil, nil
-	case trustedRoot != "":
-		return sigverify.NewFromFile(trustedRoot)
 	}
-	return sigverify.NewPublicGood(), nil
+	var opts []sigverify.Option
+	for _, path := range keys {
+		k, err := sigverify.LoadKey(path)
+		if err != nil {
+			return nil, fmt.Errorf("--key: %w", err)
+		}
+		opts = append(opts, sigverify.WithKeys(k))
+	}
+	if ignoreTlog {
+		opts = append(opts, sigverify.WithoutTlogForKeys())
+	}
+	if trustedRoot != "" {
+		return sigverify.NewFromFile(trustedRoot, opts...)
+	}
+	return sigverify.NewPublicGood(opts...), nil
 }
 
 // selectProvider picks the vendor API that adds push/pull times and scan

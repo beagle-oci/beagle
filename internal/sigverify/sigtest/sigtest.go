@@ -5,6 +5,11 @@
 package sigtest
 
 import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -13,10 +18,13 @@ import (
 	"time"
 
 	"github.com/opencontainers/go-digest"
+	"github.com/secure-systems-lab/go-securesystemslib/dsse"
 	protobundle "github.com/sigstore/protobuf-specs/gen/pb-go/bundle/v1"
 	protocommon "github.com/sigstore/protobuf-specs/gen/pb-go/common/v1"
 	protodsse "github.com/sigstore/protobuf-specs/gen/pb-go/dsse"
 	protorekor "github.com/sigstore/protobuf-specs/gen/pb-go/rekor/v1"
+	"github.com/sigstore/rekor/pkg/pki"
+	"github.com/sigstore/rekor/pkg/types"
 	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/testing/ca"
@@ -119,10 +127,9 @@ func (s *Sigstore) SignMessage(artifact []byte, identity, issuer string) ([]byte
 	return s.bundleJSON(e, "0.1")
 }
 
-// SignLegacy signs subject the way cosign did before bundles: it returns
-// the simple signing payload and the annotations of its layer.
-func (s *Sigstore) SignLegacy(subject digest.Digest, identity, issuer string) ([]byte, map[string]string, error) {
-	payload, err := json.Marshal(map[string]any{
+// legacyPayload is the simple signing payload cosign signs for subject.
+func legacyPayload(subject digest.Digest) ([]byte, error) {
+	return json.Marshal(map[string]any{
 		"critical": map[string]any{
 			"identity": map[string]string{"docker-reference": "example.test/repo"},
 			"image":    map[string]string{"docker-manifest-digest": subject.String()},
@@ -130,6 +137,27 @@ func (s *Sigstore) SignLegacy(subject digest.Digest, identity, issuer string) ([
 		},
 		"optional": nil,
 	})
+}
+
+// rekorBundle renders a log entry as cosign's dev.sigstore.cosign/bundle
+// annotation.
+func rekorBundle(tle *protorekor.TransparencyLogEntry) (string, error) {
+	rb, err := json.Marshal(map[string]any{
+		"SignedEntryTimestamp": tle.GetInclusionPromise().GetSignedEntryTimestamp(),
+		"Payload": map[string]any{
+			"body":           base64.StdEncoding.EncodeToString(tle.GetCanonicalizedBody()),
+			"integratedTime": tle.GetIntegratedTime(),
+			"logIndex":       tle.GetLogIndex(),
+			"logID":          hex.EncodeToString(tle.GetLogId().GetKeyId()),
+		},
+	})
+	return string(rb), err
+}
+
+// SignLegacy signs subject the way cosign did before bundles: it returns
+// the simple signing payload and the annotations of its layer.
+func (s *Sigstore) SignLegacy(subject digest.Digest, identity, issuer string) ([]byte, map[string]string, error) {
+	payload, err := legacyPayload(subject)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -153,23 +181,187 @@ func (s *Sigstore) SignLegacy(subject digest.Digest, identity, issuer string) ([
 	if err != nil {
 		return nil, nil, err
 	}
-	rb, err := json.Marshal(map[string]any{
-		"SignedEntryTimestamp": tle.GetInclusionPromise().GetSignedEntryTimestamp(),
-		"Payload": map[string]any{
-			"body":           base64.StdEncoding.EncodeToString(tle.GetCanonicalizedBody()),
-			"integratedTime": tle.GetIntegratedTime(),
-			"logIndex":       tle.GetLogIndex(),
-			"logID":          hex.EncodeToString(tle.GetLogId().GetKeyId()),
-		},
-	})
+	rb, err := rekorBundle(tle)
 	if err != nil {
 		return nil, nil, err
 	}
 	return payload, map[string]string{
 		"dev.cosignproject.cosign/signature": base64.StdEncoding.EncodeToString(sc.Signature()),
 		"dev.sigstore.cosign/certificate":    string(certPEM),
-		"dev.sigstore.cosign/bundle":         string(rb),
+		"dev.sigstore.cosign/bundle":         rb,
 	}, nil
+}
+
+// KeyPair is a signing key like the one cosign generate-key-pair writes.
+type KeyPair struct {
+	priv *ecdsa.PrivateKey
+	// PublicPEM is the public key as in cosign.pub.
+	PublicPEM []byte
+}
+
+// NewKeyPair generates an ECDSA P-256 key pair, cosign's default.
+func NewKeyPair() (*KeyPair, error) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	pub, err := cryptoutils.MarshalPublicKeyToPEM(priv.Public())
+	if err != nil {
+		return nil, err
+	}
+	return &KeyPair{priv: priv, PublicPEM: pub}, nil
+}
+
+func (k *KeyPair) sign(data []byte) ([]byte, error) {
+	sum := sha256.Sum256(data)
+	return ecdsa.SignASN1(rand.Reader, k.priv, sum[:])
+}
+
+// pae is the DSSE pre-authentication encoding that DSSE signatures cover.
+func pae(payloadType string, payload []byte) []byte {
+	return fmt.Appendf(nil, "DSSEv1 %d %s %d %s", len(payloadType), payloadType, len(payload), payload)
+}
+
+// SignImageWithKey signs subject like cosign v3 with --key: a DSSE
+// cosign/sign statement in a v0.3 bundle that names the key by hint. With
+// withTlog it is logged in this instance's Rekor; without, it is what
+// cosign --tlog-upload=false produces.
+func (s *Sigstore) SignImageWithKey(k *KeyPair, subject digest.Digest, withTlog bool) ([]byte, error) {
+	body, err := statement(subject, PredicateCosignSign)
+	if err != nil {
+		return nil, err
+	}
+	const payloadType = "application/vnd.in-toto+json"
+	sig, err := k.sign(pae(payloadType, body))
+	if err != nil {
+		return nil, err
+	}
+	pb := &protobundle.Bundle{
+		VerificationMaterial: &protobundle.VerificationMaterial{
+			Content: &protobundle.VerificationMaterial_PublicKey{PublicKey: &protocommon.PublicKeyIdentifier{Hint: "cosign.pub"}},
+		},
+		Content: &protobundle.Bundle_DsseEnvelope{DsseEnvelope: &protodsse.Envelope{
+			Payload: body, PayloadType: payloadType, Signatures: []*protodsse.Signature{{Sig: sig}},
+		}},
+	}
+	if pb.MediaType, err = bundle.MediaTypeString("0.3"); err != nil {
+		return nil, err
+	}
+	if withTlog {
+		env, err := json.Marshal(dsse.Envelope{
+			PayloadType: payloadType,
+			Payload:     base64.StdEncoding.EncodeToString(body),
+			Signatures:  []dsse.Signature{{Sig: base64.StdEncoding.EncodeToString(sig)}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		tle, err := s.keyLogEntry("dsse", env, k.PublicPEM, sig, true)
+		if err != nil {
+			return nil, err
+		}
+		pb.VerificationMaterial.TlogEntries = []*protorekor.TransparencyLogEntry{tle}
+	}
+	if _, err := bundle.NewBundle(pb); err != nil {
+		return nil, fmt.Errorf("invalid test bundle: %w", err)
+	}
+	return protojson.Marshal(pb)
+}
+
+// SignLegacyWithKey signs subject like cosign before v3 with --key: the
+// simple signing payload and its layer annotations, with a Rekor bundle if
+// withTlog.
+func (s *Sigstore) SignLegacyWithKey(k *KeyPair, subject digest.Digest, withTlog bool) ([]byte, map[string]string, error) {
+	payload, err := legacyPayload(subject)
+	if err != nil {
+		return nil, nil, err
+	}
+	sig, err := k.sign(payload)
+	if err != nil {
+		return nil, nil, err
+	}
+	ann := map[string]string{"dev.cosignproject.cosign/signature": base64.StdEncoding.EncodeToString(sig)}
+	if withTlog {
+		tle, err := s.keyLogEntry("hashedrekord", payload, k.PublicPEM, sig, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		if ann["dev.sigstore.cosign/bundle"], err = rekorBundle(tle); err != nil {
+			return nil, nil, err
+		}
+	}
+	return payload, ann, nil
+}
+
+// keyLogEntry logs a key-signed artifact in the virtual Rekor: a dsse
+// entry for an envelope or a hashedrekord entry for a blob.
+func (s *Sigstore) keyLogEntry(kind string, artifact, publicPEM, sig []byte, withProof bool) (*protorekor.TransparencyLogEntry, error) {
+	ctx := context.Background()
+	props := types.ArtifactProperties{PublicKeyBytes: [][]byte{publicPEM}, PKIFormat: string(pki.X509), SignatureBytes: sig}
+	if kind == "hashedrekord" {
+		sum := sha256.Sum256(artifact)
+		props.ArtifactHash = hex.EncodeToString(sum[:])
+	} else {
+		props.ArtifactBytes = artifact
+	}
+	const version = "0.0.1"
+	proposed, err := types.NewProposedEntry(ctx, kind, version, props)
+	if err != nil {
+		return nil, err
+	}
+	entry, err := types.CreateVersionedEntry(proposed)
+	if err != nil {
+		return nil, err
+	}
+	body, err := types.CanonicalizeEntry(ctx, entry)
+	if err != nil {
+		return nil, err
+	}
+	var logID string
+	for id := range s.ca.RekorLogs() {
+		logID = id
+	}
+	rawID, err := hex.DecodeString(logID)
+	if err != nil {
+		return nil, err
+	}
+	tle := &protorekor.TransparencyLogEntry{
+		LogId:             &protocommon.LogId{KeyId: rawID},
+		KindVersion:       &protorekor.KindVersion{Kind: kind, Version: version},
+		IntegratedTime:    time.Now().Unix(),
+		CanonicalizedBody: body,
+	}
+	set, err := s.ca.RekorSignPayload(tlog.RekorPayload{
+		Body:           base64.StdEncoding.EncodeToString(body),
+		IntegratedTime: tle.IntegratedTime,
+		LogIndex:       tle.LogIndex,
+		LogID:          logID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	tle.InclusionPromise = &protorekor.InclusionPromise{SignedEntryTimestamp: set}
+	if withProof {
+		p, err := s.ca.GetInclusionProof(body)
+		if err != nil {
+			return nil, err
+		}
+		rootHash, err := hex.DecodeString(*p.RootHash)
+		if err != nil {
+			return nil, err
+		}
+		proof := &protorekor.InclusionProof{LogIndex: *p.LogIndex, RootHash: rootHash, TreeSize: *p.TreeSize,
+			Checkpoint: &protorekor.Checkpoint{Envelope: *p.Checkpoint}}
+		for _, h := range p.Hashes {
+			b, err := hex.DecodeString(h)
+			if err != nil {
+				return nil, err
+			}
+			proof.Hashes = append(proof.Hashes, b)
+		}
+		tle.InclusionProof = proof
+	}
+	return tle, nil
 }
 
 // logEntry completes the test entity's log entry with its kind and an
