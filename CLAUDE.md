@@ -68,6 +68,10 @@ internal/oci/        registry access (wraps oras-go v2), no UI code
   tree.go            ReferrerTree: recursive referrers + cosign tags + index platforms
   details.go         Attachments (signature formats and refs, attached kinds) and Created (build time)
   ocitest/           in-memory registry (+ fake Harbor API) and fixtures for tests
+internal/content/    parses SBOMs, provenance, scan reports and VEX into tables, no UI code
+  content.go         Document model, Parse (unwraps bundles, DSSE, in-toto statements), generic predicates
+  sbom.go provenance.go vuln.go   SPDX/CycloneDX, SLSA v0.2/v1, SARIF/Trivy/cosign vuln/OpenVEX
+  testdata/          real-world shaped samples of every format
 internal/sigverify/  cosign signature verification with sigstore-go (bundles, legacy .sig tags)
   sigtest/           virtual Sigstore instance that signs test and demo content
 internal/ui/         Bubble Tea UI
@@ -76,6 +80,7 @@ internal/ui/         Bubble Tea UI
   table.go           table widget with per-row styles + filterable list[T]
   projects.go repos.go tags.go manifest.go referrers.go raw.go   the screens
   verify.go          signature verification in the manifest view
+  document.go        content viewer (v): a content.Document as summary + table
   layout.go help.go styles.go keys.go
 hack/seed/           dev tool that pushes demo content to a registry
 install.sh           curl | sh installer for GitHub release binaries
@@ -153,6 +158,22 @@ install.sh           curl | sh installer for GitHub release binaries
   `Untrusted` (`!`) rather than `Invalid`. `Result.Valid()` covers both.
   The policy applies to keyless signatures only.
 - Notation signatures are reported as unverified until they are supported.
+- Content viewer: `content.Parse` turns a blob into a `Document` (type,
+  summary fields, columns, rows with severity and a copy value). It unwraps
+  Sigstore bundles, DSSE envelopes and in-toto statements (up to `maxDepth`)
+  and sniffs the format from the JSON, never from media types, because
+  registries and tools label the same document differently. New formats get a
+  parser that returns a `Document` and a case in `parse` / `parseStatement`,
+  plus a sample in `testdata`. `documentView` (`v` in the referrer tree and
+  the manifest view) reads the selected layer, or the first layer that parses,
+  capped at `maxDocumentSize`. Content is untrusted: never execute or follow
+  anything in it, and keep the parsers tolerant of missing fields.
+- Referrer rows of Sigstore-bundle attestations are labeled with their
+  predicate type (`dev.sigstore.bundle.predicateType`), since all bundles
+  share one artifact type.
+- Flex columns are capped at their natural width (water-filling in
+  `fitLayout`); the last flex column takes the remaining space. The header
+  shortens long info values (down to `minInfoWidth`) before the key hints.
 
 ## Testing
 
@@ -171,11 +192,14 @@ install.sh           curl | sh installer for GitHub release binaries
   startup (flags, ping, auth errors, Harbor detection) is tested too.
 - Signatures in tests come from `sigtest` (sigstore-go's virtual Sigstore:
   Fulcio, Rekor, TSA in memory): `SignImage` (cosign v3 bundle), `Attest`,
-  `SignMessage`, `SignLegacy` (.sig payload + annotations), and with a
+  `AttestPredicate` (an attestation with your own predicate), `SignMessage`,
+  `SignLegacy` (.sig payload + annotations), and with a
   `NewKeyPair`: `SignImageWithKey`, `SignLegacyWithKey`. Verify them with
   `sigverify.New(s.Material())`; a second `sigtest.New()` gives an untrusted
   instance for invalid signatures. `internal/ui/verify_test.go` pushes signed
-  images to `ocitest` (`signedRegistry`).
+  images to `ocitest` (`signedRegistry`), `document_test.go` SBOMs, reports,
+  VEX, a signed provenance and a BuildKit attestation manifest
+  (`contentRegistry`). `internal/content` tests parse the files in `testdata`.
 - Coverage: `make cover` / CI summary. It counts cross-package coverage and
   excludes `ocitest` and `hack/`. Keep it at or above ~90 %; new code comes
   with tests.

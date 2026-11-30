@@ -66,6 +66,9 @@ func frameTitle(title, subject string, count int, filter string) string {
 	return s + " "
 }
 
+// minInfoWidth is how far header shortens the info column for the hints.
+const minInfoWidth = 40
+
 // header renders registry info, key hints and the logo side by side.
 func header(info [][2]string, hints []hint, w int) string {
 	infoLines := make([]string, len(logo))
@@ -78,8 +81,6 @@ func header(info [][2]string, hints []hint, w int) string {
 			infoLines[i] = " " + styleLabel.Render(fmt.Sprintf("%-*s", labelWidth, info[i][0]+":")) + " " + styleValue.Render(info[i][1])
 		}
 	}
-	infoCol := lipgloss.NewStyle().Width(lipgloss.Width(strings.Join(infoLines, "\n")) + 4).Render(strings.Join(infoLines, "\n"))
-
 	// Hints flow into columns of len(logo) rows.
 	var cols []string
 	rows := len(logo)
@@ -96,6 +97,17 @@ func header(info [][2]string, hints []hint, w int) string {
 		cols = append(cols, lipgloss.NewStyle().PaddingRight(3).Render(strings.Join(lines, "\n")))
 	}
 	hintBlock := lipgloss.JoinHorizontal(lipgloss.Top, cols...)
+
+	// Long info values (a signer identity, say) give way to the hints, down
+	// to minInfoWidth.
+	infoWidth := lipgloss.Width(strings.Join(infoLines, "\n"))
+	if avail := max(w-lipgloss.Width(hintBlock)-4, minInfoWidth); infoWidth > avail {
+		for i := range infoLines {
+			infoLines[i] = ansi.Truncate(infoLines[i], avail, "…")
+		}
+		infoWidth = avail
+	}
+	infoCol := lipgloss.NewStyle().Width(infoWidth + 4).Render(strings.Join(infoLines, "\n"))
 	logoBlock := styleLogo.Render(strings.Join(logo, "\n"))
 
 	left := lipgloss.JoinHorizontal(lipgloss.Top, infoCol, hintBlock)

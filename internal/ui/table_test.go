@@ -112,3 +112,27 @@ func equalInts(a, b []int) bool {
 	}
 	return true
 }
+
+func TestFlexColumnsShareByNeed(t *testing.T) {
+	tb := &table{cols: []column{{title: "NAME", flex: 1}, {title: "V", max: 5}, {title: "PURL", flex: 1}}}
+	tb.setRows([][]string{{"musl", "1.2", "pkg:apk/alpine/musl@1.2.5-r0?arch=x86_64&distro=alpine"}}, nil, nil)
+	tb.setSize(70, 5)
+	l := tb.layout()
+	// avail 68 - gaps 4 = 64; V takes 3, NAME needs only 4 (title), PURL gets the rest.
+	if l.widths[0] != 4 || l.widths[2] != 57 {
+		t.Fatalf("widths %v, want NAME 4 and PURL 57", l.widths)
+	}
+
+	// Both short: the last flexible column takes the slack (V is 1 wide now).
+	tb.setRows([][]string{{"a", "1", "b"}}, nil, nil)
+	if l := tb.layout(); l.widths[0] != 4 || l.widths[2] != 59 {
+		t.Fatalf("short widths %v", l.widths)
+	}
+
+	// Both long: shared by weight.
+	long := strings.Repeat("x", 80)
+	tb.setRows([][]string{{long, "1", long}}, nil, nil)
+	if l := tb.layout(); l.scroll || l.widths[0] != 31 || l.widths[2] != 31 {
+		t.Fatalf("long widths %v", l.widths)
+	}
+}

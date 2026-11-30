@@ -466,6 +466,27 @@ func TestHelpLayout(t *testing.T) {
 	}
 }
 
+func TestHeaderShortensInfoForHints(t *testing.T) {
+	info := [][2]string{{"Registry", "registry.example.com"}, {"Signatures", "verified via trusted-root.json, signer " + strings.Repeat("x", 80)}}
+	hints := []hint{{"enter", "manifest"}, {"r", "referrers"}, {"y", "raw JSON"}, {"o", "sort: registry order"}, {"a", "toggle sha256 digests"}}
+	out := ansi.Strip(header(info, hints, 110))
+	for _, want := range []string{"sort: registry order", "toggle sha256 digests", "Signatures: verified via", "…"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("header lacks %q:\n%s", want, out)
+		}
+	}
+	// Short values stay as they are, and the info column never shrinks
+	// below minInfoWidth.
+	if out := ansi.Strip(header(info[:1], hints, 110)); strings.Contains(out, "…") {
+		t.Errorf("short info was shortened:\n%s", out)
+	}
+	for _, line := range strings.Split(ansi.Strip(header(info, hints, 50)), "\n")[:2] {
+		if !strings.HasPrefix(line, " Registry") && !strings.HasPrefix(line, " Signatures: verified via trusted") {
+			t.Errorf("narrow header: %q", line)
+		}
+	}
+}
+
 func TestTimeToggle(t *testing.T) {
 	t.Cleanup(func() { relativeTimes = false })
 	r := newHarborRegistry()

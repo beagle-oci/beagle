@@ -1,0 +1,201 @@
+package ui
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+
+	"github.com/beagle-oci/beagle/internal/content"
+	"github.com/beagle-oci/beagle/internal/oci"
+	"github.com/beagle-oci/beagle/internal/oci/ocitest"
+)
+
+const contentRepo = "content/app"
+
+func testdata(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "content", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// contentRegistry adds content/app:v1, an image with an SPDX SBOM, a SARIF
+// report, an OpenVEX document and a signed SLSA provenance attached, and
+// content/app:buildx, a BuildKit-style attestation manifest with an SBOM and
+// a provenance statement as two layers.
+func contentRegistry(t *testing.T) *ocitest.Registry {
+	t.Helper()
+	r := ocitest.New()
+	s := newSigstore(t)
+	cfg := r.PushBlob(contentRepo, ocispec.MediaTypeImageConfig, []byte(`{"architecture":"amd64","os":"linux"}`))
+	layer := r.PushBlob(contentRepo, ocispec.MediaTypeImageLayerGzip, []byte("app"))
+	img := ocispec.Manifest{MediaType: ocispec.MediaTypeImageManifest, Config: cfg, Layers: []ocispec.Descriptor{layer}}
+	img.SchemaVersion = 2
+	app := r.PushManifest(contentRepo, "v1", ocispec.MediaTypeImageManifest, img)
+
+	ocitest.PushArtifact(r, contentRepo, app, "application/spdx+json", nil, "application/spdx+json", testdata(t, "spdx.json"))
+	ocitest.PushArtifact(r, contentRepo, app, "application/sarif+json", nil, "application/sarif+json", testdata(t, "sarif-trivy.json"))
+	ocitest.PushArtifact(r, contentRepo, app, "application/vnd.openvex+json", nil, "application/vnd.openvex+json", testdata(t, "openvex.json"))
+	var prov struct {
+		Predicate json.RawMessage `json:"predicate"`
+	}
+	if err := json.Unmarshal([]byte(testdata(t, "slsa-v1-github.json")), &prov); err != nil {
+		t.Fatal(err)
+	}
+	bundle := must(t)(s.AttestPredicate(app.Digest, "https://slsa.dev/provenance/v1", prov.Predicate, alice, issuer))
+	ocitest.PushArtifact(r, contentRepo, app, bundleType, map[string]string{
+		oci.AnnotationSigstoreContent:       "dsse-envelope",
+		oci.AnnotationSigstorePredicateType: "https://slsa.dev/provenance/v1",
+	}, bundleType, string(bundle))
+
+	// BuildKit attestation manifest: statements as plain in-toto layers.
+	sbom := r.PushBlob(contentRepo, "application/vnd.in-toto+json",
+		[]byte(`{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://spdx.dev/Document","subject":[],"predicate":`+testdata(t, "spdx.json")+`}`))
+	provenance := r.PushBlob(contentRepo, "application/vnd.in-toto+json", []byte(testdata(t, "slsa-v02-buildkit.json")))
+	att := ocispec.Manifest{MediaType: ocispec.MediaTypeImageManifest, Config: cfg, Layers: []ocispec.Descriptor{sbom, provenance}}
+	att.SchemaVersion = 2
+	r.PushManifest(contentRepo, "buildx", ocispec.MediaTypeImageManifest, att)
+	return r
+}
+
+// openReferrer opens the referrer tree of v1 and selects the row matching
+// filter.
+func openReferrer(h *harness, filter string) {
+	h.key("r")
+	h.expect("referrers", "referrers("+contentRepo+":v1)")
+	h.key("/")
+	h.typeText(filter)
+	h.key("enter")
+}
+
+func TestDocumentViewSBOM(t *testing.T) {
+	r := contentRegistry(t)
+	h := newHarness(t, r, Options{Repository: contentRepo, Reference: "v1"})
+	h.expect("manifest", "manifest(")
+	openReferrer(h, "spdx")
+	h.key("v")
+	screen := h.expect("sbom", "packages(content/app@", "Type:", "SBOM (SPDX 2.3)", "Licenses:", "GPL-2.0-only 1")
+	for _, want := range []string{"NAME", "VERSION", "LICENSE", "busybox", "1.36.1-r29", "pkg:apk/alpine/musl@1.2.5-r0"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("SBOM view lacks %q", want)
+		}
+	}
+
+	h.key("/")
+	h.typeText("musl")
+	h.key("enter")
+	screen = h.expect("filtered", "packages(content/app@")
+	if strings.Contains(screen, "busybox") || !strings.Contains(screen, "musl") {
+		t.Fatalf("filter musl:\n%s", screen)
+	}
+	h.key("c")
+	if h.copied != "pkg:apk/alpine/musl@1.2.5-r0?arch=x86_64" {
+		t.Fatalf("copied %q", h.copied)
+	}
+	h.expect("copied", "Copied pkg:apk/alpine/musl")
+
+	h.key("y")
+	h.expect("raw", "spdxVersion", "SPDX-2.3")
+}
+
+func TestDocumentViewReportsAndProvenance(t *testing.T) {
+	r := contentRegistry(t)
+	for _, c := range []struct {
+		filter string
+		want   []string
+	}{
+		{"sarif", []string{"findings(", "Vulnerability report (SARIF 2.1.0)", "1 critical, 1 high, 1 low", "CVE-2026-0001", "libssl3", "3.3.2-r0"}},
+		{"openvex", []string{"statements(", "VEX (OpenVEX v0.2.0)", "not_affected", "under_investigation"}},
+		{"slsa.dev/provenance/v1", []string{"materials(", "Provenance (SLSA v1)", "Builder:", "Commit:", "7ab9421f0e1d2c3b4a5968778695a4b3c2d1e0f9", "git+https://github.com/beagle-oci/beagle"}},
+	} {
+		t.Run(c.filter, func(t *testing.T) {
+			h := newHarness(t, r, Options{Repository: contentRepo, Reference: "v1"})
+			h.expect("manifest", "manifest(")
+			openReferrer(h, c.filter)
+			h.key("v")
+			h.expect(c.filter, c.want...)
+		})
+	}
+}
+
+func TestDocumentViewLayers(t *testing.T) {
+	r := contentRegistry(t)
+
+	// v on the manifest takes the first readable layer, v on a layer row
+	// takes that layer.
+	h := newHarness(t, r, Options{Repository: contentRepo, Reference: "buildx"})
+	h.expect("manifest", "layer 2")
+	h.key("v")
+	h.expect("first layer", "SBOM (SPDX 2.3)", "Predicate:", "https://spdx.dev/Document")
+	h.key("esc")
+	h.key("down", "down", "v")
+	h.expect("second layer", "Provenance (SLSA v0.2)", "Entry point:", "Dockerfile", "pkg:docker/golang@1.27-alpine")
+
+	// An image has nothing to view.
+	h = newHarness(t, r, Options{Repository: contentRepo, Reference: "v1"})
+	h.expect("image", "manifest(")
+	if strings.Contains(h.screen("hints"), "view SBOM") {
+		t.Error("images should not advertise v")
+	}
+	h.key("v")
+	h.expect("nothing", "no SBOM, provenance, vulnerability report or VEX in this manifest")
+	h.key("y")
+	if screen := h.expect("no raw content", "no SBOM"); strings.Contains(screen, "<blob>") {
+		t.Fatal("y without a document should stay put")
+	}
+}
+
+func TestDocumentHelpers(t *testing.T) {
+	for item, want := range map[string]string{"packages": "purl", "findings": "ID", "materials": "URI", "statements": "vulnerability", "values": "value"} {
+		if got := copyWhat(&content.Document{Item: item}); got != want {
+			t.Errorf("copyWhat(%s) = %q", item, got)
+		}
+	}
+	if copyWhat(nil) != "value" {
+		t.Error("copyWhat(nil)")
+	}
+	if severityStyle("low") != nil || severityStyle("critical") == nil {
+		t.Error("severity styles")
+	}
+	for k, want := range map[oci.Kind]bool{oci.KindSBOM: true, oci.KindVEX: true, oci.KindImage: false, oci.KindSignature: false} {
+		if hasContent(k) != want {
+			t.Errorf("hasContent(%v)", k)
+		}
+	}
+
+	v := newDocumentView("repo", ocispec.Descriptor{Digest: "sha256:0123456789abcdef"}, nil)
+	if v.title() != "content" || v.count() != -1 || v.summary() != "" {
+		t.Error("an unloaded document view")
+	}
+	v.update(&env{}, documentLoadedMsg{doc: &content.Document{Type: "cosign signature statement"}})
+	v.setSize(80, 20)
+	if out := v.render(); !strings.Contains(out, "cosign signature statement") || strings.Contains(out, "No ") {
+		t.Errorf("statement without rows:\n%s", out)
+	}
+	v.update(&env{}, documentLoadedMsg{doc: &content.Document{Type: "SBOM", Item: "packages", Columns: []content.Column{{Title: "NAME"}}}})
+	if out := v.render(); !strings.Contains(out, "No packages.") {
+		t.Errorf("empty SBOM:\n%s", out)
+	}
+}
+
+func TestManifestInfoCountsAttestationManifests(t *testing.T) {
+	att := ocispec.Descriptor{Annotations: map[string]string{oci.AnnotationDockerReferenceType: "attestation-manifest"}}
+	amd64 := ocispec.Descriptor{Platform: &ocispec.Platform{OS: "linux", Architecture: "amd64"}}
+	for _, c := range []struct {
+		manifests []ocispec.Descriptor
+		want      string
+	}{
+		{[]ocispec.Descriptor{amd64, att}, "linux/amd64 (+1 attestation manifest)"},
+		{[]ocispec.Descriptor{amd64, att, amd64, att}, "linux/amd64, linux/amd64 (+2 attestation manifests)"},
+	} {
+		if got := manifestInfo(&oci.Manifest{MediaType: ocispec.MediaTypeImageIndex, Manifests: c.manifests}); got != c.want {
+			t.Errorf("got %q, want %q", got, c.want)
+		}
+	}
+}

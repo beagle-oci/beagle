@@ -165,6 +165,11 @@ func nodeLabel(n *oci.TreeNode, reference string) string {
 	case oci.SourcePlatform:
 		return n.Label
 	}
+	// Every Sigstore bundle has the same artifact type; what an attestation
+	// holds is in its predicate type.
+	if p := n.Descriptor.Annotations[oci.AnnotationSigstorePredicateType]; p != "" && n.Kind == oci.KindAttestation {
+		return p
+	}
 	if n.Descriptor.ArtifactType != "" {
 		return n.Descriptor.ArtifactType
 	}
@@ -197,7 +202,7 @@ func (v *referrersView) count() int {
 func (v *referrersView) refreshRows() { v.list.refresh() }
 
 func (v *referrersView) hints() []hint {
-	return []hint{{"enter", "manifest"}, hintOf(keys.Raw), hintOf(keys.Copy), hintOf(keys.Reload)}
+	return []hint{{"enter", "manifest"}, hintOf(keys.View), hintOf(keys.Raw), hintOf(keys.Copy), hintOf(keys.Reload)}
 }
 
 func (v *referrersView) setSize(w, h int) {
@@ -277,6 +282,11 @@ func (v *referrersView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		return push(newManifestView(v.repo, d.Digest.String(), &d))
+	case key.Matches(msg, keys.View):
+		if d.Digest == "" {
+			return nil
+		}
+		return push(newDocumentView(v.repo, d, nil))
 	case key.Matches(msg, keys.Raw):
 		if d.Digest == "" {
 			return nil
