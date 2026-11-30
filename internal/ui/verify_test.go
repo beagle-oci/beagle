@@ -287,3 +287,37 @@ func TestKeySignedVerification(t *testing.T) {
 	h = newHarness(t, r, Options{Repository: "demo/app", Reference: "v1.0.0", Verifier: v})
 	h.expect("signed index with fake fixture signatures", "Signatures:", "✗ invalid")
 }
+
+func TestIdentityPolicyInUI(t *testing.T) {
+	r, s := signedRegistry(t)
+	identity := func(subject string) sigverify.Option {
+		id, err := sigverify.NewIdentity(subject, "", issuer, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sigverify.WithIdentity(id)
+	}
+
+	// The expected signer: verified as before.
+	h := newHarness(t, r, Options{Repository: signedRepo, Verifier: sigverify.New(s.Material(), identity(alice))})
+	if row := row(t, h.expect("alice", "signer "+alice), "│ good "); !strings.Contains(row, "✓ cosign") {
+		t.Fatalf("good row with alice expected = %q", row)
+	}
+
+	// Somebody else expected: valid, but untrusted.
+	bob := sigverify.New(s.Material(), identity("bob@example.com"))
+	h = newHarness(t, r, Options{Repository: signedRepo, Verifier: bob})
+	screen := h.expect("bob", "signer bob@example.com")
+	for tag, want := range map[string]string{"good": "! cosign", "legacy": "! cosign", "bad": "✗ cosign"} {
+		if row := row(t, screen, "│ "+tag+" "); !strings.Contains(row, want) {
+			t.Errorf("%s row = %q, want %q", tag, row, want)
+		}
+	}
+
+	h = newHarness(t, r, Options{Repository: signedRepo, Reference: "good", Verifier: bob})
+	h.expect("manifest", "! valid, but not the expected signer", "Signed by:", alice, "Expected:", "bob@example.com (https://issuer.example)")
+	h.key("r")
+	if line := row(t, h.expect("referrers", "VERIFIED"), " signature "); !strings.Contains(line, " ! ") {
+		t.Fatalf("referrer row = %q", line)
+	}
+}

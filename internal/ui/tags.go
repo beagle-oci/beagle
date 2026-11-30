@@ -65,22 +65,30 @@ type tagItem struct {
 	verifyState loadState
 }
 
-// signatureMark shows how far the signatures check out: ✓ verified,
-// ✗ invalid, ? not verifiable, … being verified, • not verified.
+// signatureMark shows how far the signatures check out (see
+// verificationMark), … while they are verified and • if they are not.
 func (t *tagItem) signatureMark() string {
 	switch {
 	case t.verify != nil:
-		switch t.verify.Status {
-		case sigverify.Verified:
-			return "✓"
-		case sigverify.Invalid:
-			return "✗"
-		}
-		return "?"
+		return verificationMark(t.verify)
 	case t.verifyState == stateLoading:
 		return "…"
 	}
 	return "•"
+}
+
+// verificationMark is the one-character verdict: ✓ verified, ! valid but
+// not from the expected signer, ✗ invalid, ? not verifiable.
+func verificationMark(r *sigverify.Result) string {
+	switch r.Status {
+	case sigverify.Verified:
+		return "✓"
+	case sigverify.Untrusted:
+		return "!"
+	case sigverify.Invalid:
+		return "✗"
+	}
+	return "?"
 }
 
 // verificationStyle colors a verification result.
@@ -90,10 +98,12 @@ func verificationStyle(r *sigverify.Result) *lipgloss.Style {
 		return nil
 	case r.Status == sigverify.Verified:
 		return &styleSigned
+	case r.Status == sigverify.Untrusted:
+		return &styleHigh
 	case r.Status == sigverify.Invalid:
 		return &styleCritical
 	}
-	return &styleHigh
+	return &styleWarn
 }
 
 func (t *tagItem) resolved() bool { return t.state == stateDone && t.err == nil }

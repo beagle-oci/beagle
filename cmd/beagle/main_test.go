@@ -240,4 +240,22 @@ func TestSetupVerification(t *testing.T) {
 	if _, _, _, err := runSetup(t, "--no-verify", "--key", keyPath, host); err == nil {
 		t.Fatal("--no-verify with --key should fail")
 	}
+
+	opts, _, _, err = runSetup(t, "--certificate-identity-regexp", "^https://github.com/beagle-oci/",
+		"--certificate-oidc-issuer", "https://token.actions.githubusercontent.com", host)
+	if err != nil || !strings.Contains(opts.Verifier.Source(), "signer ~^https://github.com/beagle-oci/ (https://token.actions.githubusercontent.com)") {
+		t.Fatalf("identity flags: err=%v", err)
+	}
+	for _, args := range [][]string{
+		{"--certificate-identity", "release@example.com"},
+		{"--certificate-oidc-issuer", "https://accounts.google.com"},
+		{"--certificate-identity-regexp", "(", "--certificate-oidc-issuer", "x"},
+	} {
+		if _, _, _, err := runSetup(t, append(args, host)...); err == nil || !strings.Contains(err.Error(), "--certificate-identity") {
+			t.Errorf("%v: err=%v", args, err)
+		}
+	}
+	if _, _, _, err := runSetup(t, "--no-verify", "--certificate-identity", "a", "--certificate-oidc-issuer", "b", host); err == nil {
+		t.Error("--no-verify with an identity should fail")
+	}
 }

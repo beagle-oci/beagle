@@ -24,7 +24,7 @@ type Fetcher interface {
 // message signature to count as a signature of the subject.
 func (v *Verifier) Signature(ctx context.Context, f Fetcher, repo string, subject digest.Digest, ref oci.SignatureRef) Result {
 	r := v.Attached(ctx, f, repo, subject, ref)
-	if r.Status == Verified && r.PredicateType != "" && r.PredicateType != oci.PredicateCosignSign {
+	if r.Valid() && r.PredicateType != "" && r.PredicateType != oci.PredicateCosignSign {
 		return r.invalid("bundle holds a %s statement, not a signature", r.PredicateType)
 	}
 	return r

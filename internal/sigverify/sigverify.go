@@ -10,6 +10,10 @@
 // Signatures made with a key verify against the public keys given with
 // WithKeys, like cosign verify --key; they need a transparency log entry
 // unless WithoutTlogForKeys is set.
+//
+// With WithIdentity, keyless signatures must come from the expected signer,
+// like cosign verify --certificate-identity; valid signatures from anyone
+// else are Untrusted.
 package sigverify
 
 import (
@@ -52,7 +56,11 @@ const (
 	// Invalid means the signature, its certificate, its log entry or its
 	// subject does not check out.
 	Invalid
-	// Verified means the signature is valid for the subject.
+	// Untrusted means the signature is valid, but not from the signer the
+	// identity policy expects.
+	Untrusted
+	// Verified means the signature is valid for the subject (and from the
+	// expected signer, if there is an identity policy).
 	Verified
 )
 
@@ -60,6 +68,8 @@ func (s Status) String() string {
 	switch s {
 	case Verified:
 		return "verified"
+	case Untrusted:
+		return "untrusted"
 	case Invalid:
 		return "invalid"
 	default:
@@ -93,7 +103,12 @@ type Result struct {
 	LogIndex int64
 	// PredicateType is the in-toto predicate of a DSSE bundle.
 	PredicateType string
+	// Expected describes the identity policy an Untrusted signature fails.
+	Expected string
 }
+
+// Valid reports whether the signature itself checks out, whoever signed it.
+func (r Result) Valid() bool { return r.Status == Verified || r.Status == Untrusted }
 
 func newResult(format string) Result { return Result{Format: format, LogIndex: -1} }
 
@@ -137,6 +152,7 @@ type Verifier struct {
 	now        func() time.Time
 	keys       []Key
 	ignoreTlog bool
+	identity   *Identity
 
 	mu           sync.Mutex
 	material     root.TrustedMaterial
@@ -160,6 +176,42 @@ func WithKeys(keys ...Key) Option {
 // is then unknown and the trusted root is not needed for them.
 func WithoutTlogForKeys() Option {
 	return func(v *Verifier) { v.ignoreTlog = true }
+}
+
+// Identity is the signer keyless signatures must come from.
+type Identity struct {
+	id   verify.CertificateIdentity
+	desc string
+}
+
+// NewIdentity matches the certificate subject (an email address or URI)
+// exactly or by regular expression, and its OIDC issuer the same way, like
+// cosign's --certificate-identity(-regexp) and
+// --certificate-oidc-issuer(-regexp). One of each pair is required.
+func NewIdentity(subject, subjectRegexp, issuer, issuerRegexp string) (Identity, error) {
+	id, err := verify.NewShortCertificateIdentity(issuer, issuerRegexp, subject, subjectRegexp)
+	if err != nil {
+		return Identity{}, err
+	}
+	desc := subject
+	if desc == "" {
+		desc = "~" + subjectRegexp
+	}
+	if issuer != "" {
+		desc += " (" + issuer + ")"
+	} else {
+		desc += " (~" + issuerRegexp + ")"
+	}
+	return Identity{id: id, desc: desc}, nil
+}
+
+// String describes the identity; "~" marks regular expressions.
+func (i Identity) String() string { return i.desc }
+
+// WithIdentity makes keyless signatures from anyone but this signer
+// Untrusted. Key-signed signatures are trusted by their key instead.
+func WithIdentity(id Identity) Option {
+	return func(v *Verifier) { v.identity = &id }
 }
 
 // New verifies against the given trusted material.
@@ -196,17 +248,21 @@ func newVerifier(source string, load func() (root.TrustedMaterial, error), opts 
 	return v
 }
 
-// Source names the trusted material, e.g. "Sigstore public good" or
-// "Sigstore public good, key cosign.pub".
+// Source names the trusted material and policy, e.g. "Sigstore public
+// good, key cosign.pub, signer ~^https://github.com/org/".
 func (v *Verifier) Source() string {
-	if len(v.keys) == 0 {
-		return v.source
+	src := v.source
+	if len(v.keys) > 0 {
+		names := make([]string, len(v.keys))
+		for i, k := range v.keys {
+			names[i] = k.Name
+		}
+		src += ", key " + strings.Join(names, ", ")
 	}
-	names := make([]string, len(v.keys))
-	for i, k := range v.keys {
-		names[i] = k.Name
+	if v.identity != nil {
+		src += ", signer " + v.identity.String()
 	}
-	return v.source + ", key " + strings.Join(names, ", ")
+	return src
 }
 
 // trustedMaterial loads the trusted root the first time; v.mu must be
@@ -490,7 +546,16 @@ func (v *Verifier) verifyEntity(e verify.SignedEntity, artifact verify.ArtifactP
 	if err != nil {
 		return res.invalid("%v", err)
 	}
-	return res.verified(e, out)
+	res = res.verified(e, out)
+	// The identity is checked after the signature, to tell a valid signature
+	// from the wrong signer apart from an invalid one.
+	if v.identity != nil && out.Signature != nil && out.Signature.Certificate != nil {
+		if err := v.identity.id.Verify(*out.Signature.Certificate); err != nil {
+			res = res.with(Untrusted, "not the expected signer: %v", err)
+			res.Expected = v.identity.String()
+		}
+	}
+	return res
 }
 
 // errNoKey is the reason for key-signed signatures without --key.

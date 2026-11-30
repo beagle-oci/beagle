@@ -472,3 +472,93 @@ func TestKeys(t *testing.T) {
 		t.Errorf("source %q", got)
 	}
 }
+
+func TestIdentityPolicy(t *testing.T) {
+	s := newSigstore(t)
+	b := must[[]byte](t)(s.SignImage(subject, alice, issuer))
+	payload, ann, err := s.SignLegacy(subject, alice, issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := func(san, sanRe, iss, issRe string) Identity {
+		t.Helper()
+		id, err := NewIdentity(san, sanRe, iss, issRe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	for name, c := range map[string]struct {
+		id   Identity
+		want Status
+	}{
+		"exact":         {identity(alice, "", issuer, ""), Verified},
+		"regexp":        {identity("", `@example\.com$`, "", `^https://issuer\.`), Verified},
+		"other signer":  {identity("bob@example.com", "", issuer, ""), Untrusted},
+		"other issuer":  {identity(alice, "", "https://accounts.google.com", ""), Untrusted},
+		"no regexp hit": {identity("", `^https://github\.com/`, "", ".*"), Untrusted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := New(s.Material(), WithIdentity(c.id))
+			for kind, r := range map[string]Result{"bundle": v.VerifyBundle(b, subject), "legacy": v.VerifyLegacy(payload, ann, subject)} {
+				if r.Status != c.want || r.Signer != alice {
+					t.Fatalf("%s: %v %q signer %q", kind, r.Status, r.Reason, r.Signer)
+				}
+				if c.want == Untrusted && (r.Expected != c.id.String() || !strings.Contains(r.Reason, "not the expected signer")) {
+					t.Fatalf("%s: expected %q reason %q", kind, r.Expected, r.Reason)
+				}
+				if !r.Valid() {
+					t.Fatalf("%s: a signature by another signer is still valid", kind)
+				}
+			}
+		})
+	}
+
+	// Invalid signatures stay invalid, key signatures are trusted by key.
+	v := New(s.Material(), WithIdentity(identity("bob@example.com", "", issuer, "")))
+	if r := v.VerifyBundle(b, digest.FromString("other")); r.Status != Invalid || r.Valid() {
+		t.Errorf("invalid with identity policy: %v", r.Status)
+	}
+	kp, key := newKey(t)
+	keyed := must[[]byte](t)(s.SignImageWithKey(kp, subject, true))
+	v = New(s.Material(), WithKeys(key), WithIdentity(identity("bob@example.com", "", issuer, "")))
+	if r := v.VerifyBundle(keyed, subject); r.Status != Verified {
+		t.Errorf("key signature with identity policy: %v %q", r.Status, r.Reason)
+	}
+	if got := v.Source(); got != "custom trusted root, key cosign.pub, signer bob@example.com (https://issuer.example)" {
+		t.Errorf("source %q", got)
+	}
+	if got := identity("", "^https://github.com/org/", "", ".*").String(); got != "~^https://github.com/org/ (~.*)" {
+		t.Errorf("regexp identity %q", got)
+	}
+
+	for _, bad := range [][4]string{{"", "", issuer, ""}, {alice, "", "", ""}, {"", "(", issuer, ""}, {alice, "", "", "("}} {
+		if _, err := NewIdentity(bad[0], bad[1], bad[2], bad[3]); err == nil {
+			t.Errorf("NewIdentity(%q) should fail", bad)
+		}
+	}
+	if Untrusted.String() != "untrusted" {
+		t.Error(Untrusted.String())
+	}
+	got := Best([]Result{{Status: Invalid}, {Status: Untrusted, Signer: "bob"}, {Status: Unverified}})
+	if got.Status != Untrusted {
+		t.Errorf("a valid signature by another signer should win over invalid ones: %v", got.Status)
+	}
+}
+
+func TestUntrustedAttestationIsNoSignature(t *testing.T) {
+	s := newSigstore(t)
+	id, err := NewIdentity("bob@example.com", "", issuer, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := New(s.Material(), WithIdentity(id))
+	f := &fakeRegistry{manifests: map[string]*oci.Manifest{}, blobs: map[digest.Digest][]byte{}}
+	f.manifest("sha256:att", f.layer("application/vnd.dev.sigstore.bundle.v0.3+json",
+		must[[]byte](t)(s.Attest(subject, "https://slsa.dev/provenance/v1", alice, issuer)), nil))
+	r := v.Signature(context.Background(), f, "repo", subject, oci.SignatureRef{Format: oci.FormatCosign, Descriptor: ocispec.Descriptor{Digest: "sha256:att"}})
+	if r.Status != Invalid || !strings.Contains(r.Reason, "not a signature") {
+		t.Fatalf("attestation as signature: %v %q", r.Status, r.Reason)
+	}
+}
