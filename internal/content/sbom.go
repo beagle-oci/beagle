@@ -132,28 +132,52 @@ func parseSPDX(data []byte) (*Document, error) {
 }
 
 type cdxComponent struct {
-	Type     string `json:"type"`
-	Group    string `json:"group"`
-	Name     string `json:"name"`
-	Version  string `json:"version"`
-	Purl     string `json:"purl"`
-	Licenses []struct {
-		License struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"license"`
-		Expression string `json:"expression"`
-	} `json:"licenses"`
+	Type       string         `json:"type"`
+	Group      string         `json:"group"`
+	Name       string         `json:"name"`
+	Version    string         `json:"version"`
+	Purl       string         `json:"purl"`
+	Licenses   []cdxLicense   `json:"licenses"`
 	Components []cdxComponent `json:"components"`
 	// Tools of CycloneDX 1.4 and older.
 	Vendor string `json:"vendor"`
 }
 
+// cdxLicense is a license or a license expression. Since CycloneDX 1.6
+// either may be declared or concluded.
+type cdxLicense struct {
+	License struct {
+		ID              string `json:"id"`
+		Name            string `json:"name"`
+		Acknowledgement string `json:"acknowledgement"`
+	} `json:"license"`
+	Expression      string `json:"expression"`
+	Acknowledgement string `json:"acknowledgement"`
+}
+
+func (l cdxLicense) concluded() bool {
+	return cmp.Or(l.Acknowledgement, l.License.Acknowledgement) == "concluded"
+}
+
+// license combines the licenses of a component. As for SPDX, concluded
+// licenses win over declared ones.
 func (c cdxComponent) license() string {
+	concluded := slices.ContainsFunc(c.Licenses, cdxLicense.concluded)
 	var ls []string
 	for _, l := range c.Licenses {
+		if concluded && !l.concluded() {
+			continue
+		}
 		if s := cmp.Or(l.Expression, l.License.ID, l.License.Name); s != "" {
 			ls = append(ls, s)
+		}
+	}
+	if len(ls) > 1 {
+		// AND binds tighter than OR.
+		for i, s := range ls {
+			if strings.Contains(s, " OR ") {
+				ls[i] = "(" + s + ")"
+			}
 		}
 	}
 	return strings.Join(ls, " AND ")

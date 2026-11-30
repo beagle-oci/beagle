@@ -26,7 +26,8 @@ func testdata(t *testing.T, name string) string {
 }
 
 // contentRegistry adds content/app:v1, an image with an SPDX SBOM, a SARIF
-// report, an OpenVEX document and a signed SLSA provenance attached, and
+// report, OpenVEX and CSAF VEX documents and a signed SLSA provenance
+// attached, and
 // content/app:buildx, a BuildKit-style attestation manifest with an SBOM and
 // a provenance statement as two layers.
 func contentRegistry(t *testing.T) *ocitest.Registry {
@@ -42,6 +43,7 @@ func contentRegistry(t *testing.T) *ocitest.Registry {
 	ocitest.PushArtifact(r, contentRepo, app, "application/spdx+json", nil, "application/spdx+json", testdata(t, "spdx.json"))
 	ocitest.PushArtifact(r, contentRepo, app, "application/sarif+json", nil, "application/sarif+json", testdata(t, "sarif-trivy.json"))
 	ocitest.PushArtifact(r, contentRepo, app, "application/vnd.openvex+json", nil, "application/vnd.openvex+json", testdata(t, "openvex.json"))
+	ocitest.PushArtifact(r, contentRepo, app, "application/csaf+json", nil, "application/json", testdata(t, "csaf-vex.json"))
 	var prov struct {
 		Predicate json.RawMessage `json:"predicate"`
 	}
@@ -112,6 +114,7 @@ func TestDocumentViewReportsAndProvenance(t *testing.T) {
 	}{
 		{"sarif", []string{"findings(", "Vulnerability report (SARIF 2.1.0)", "1 critical, 1 high, 1 low", "CVE-2026-0001", "libssl3", "3.3.2-r0"}},
 		{"openvex", []string{"statements(", "VEX (OpenVEX v0.2.0)", "not_affected", "under_investigation"}},
+		{"csaf", []string{"statements(", "VEX (CSAF 2.0)", "ACME PSIRT", "ACME-VEX-2026-0042 version 3", "JUSTIFICATION / ACTION", "vulnerable_code_not_in_execute_path"}},
 		{"slsa.dev/provenance/v1", []string{"materials(", "Provenance (SLSA v1)", "Builder:", "Commit:", "7ab9421f0e1d2c3b4a5968778695a4b3c2d1e0f9", "git+https://github.com/beagle-oci/beagle"}},
 	} {
 		t.Run(c.filter, func(t *testing.T) {

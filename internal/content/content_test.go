@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func load(t *testing.T, name string) []byte {
@@ -152,6 +153,30 @@ func TestCycloneDX(t *testing.T) {
 	}
 	if got := cdxTools(json.RawMessage(`"nonsense"`)); got != "" {
 		t.Errorf("invalid tools %q", got)
+	}
+}
+
+func TestCycloneDX17Licenses(t *testing.T) {
+	doc := parseOK(t, load(t, "cyclonedx-1.7.json"))
+	if doc.Type != "SBOM (CycloneDX 1.7)" || len(doc.Rows) != 4 {
+		t.Fatalf("type %q rows %d", doc.Type, len(doc.Rows))
+	}
+	licenses := map[string]string{}
+	for i := range doc.Rows {
+		licenses[column(doc, i, "NAME")] = column(doc, i, "LICENSE")
+	}
+	for name, want := range map[string]string{
+		"libpq":       "PostgreSQL OR MIT",                    // concluded expression wins
+		"readline":    "GPL-3.0-only",                         // concluded license wins
+		"dual":        "(MIT OR Apache-2.0) AND BSD-3-Clause", // OR keeps its meaning
+		"AES-256-GCM": "",
+	} {
+		if licenses[name] != want {
+			t.Errorf("%s: license %q, want %q", name, licenses[name], want)
+		}
+	}
+	if fieldValue(doc, "Tools") != "cdxgen 12.0.0" || fieldValue(doc, "Name") != "com.example/billing 3.1.0" {
+		t.Errorf("fields %+v", doc.Fields)
 	}
 }
 
@@ -310,7 +335,7 @@ func TestOpenVEX(t *testing.T) {
 	}
 	want := [][]string{
 		{"CVE-2024-6119", "not_affected", "vulnerable_code_not_in_execute_path", "pkg:oci/app@sha256%3Aabc +1"},
-		{"CVE-2026-0001", "affected", "", "pkg:oci/app@sha256%3Aabc"},
+		{"CVE-2026-0001", "affected", "Update musl", "pkg:oci/app@sha256%3Aabc"},
 		{"CVE-2026-0002", "under_investigation", "", ""},
 	}
 	for i, w := range want {
@@ -332,6 +357,78 @@ func TestOpenVEX(t *testing.T) {
 	att := parseOK(t, statementOf(t, "https://openvex.dev/ns/v0.2.0", load(t, "openvex.json")))
 	if len(att.Rows) != 3 {
 		t.Error("OpenVEX attestation")
+	}
+}
+
+func TestCSAF(t *testing.T) {
+	doc := parseOK(t, load(t, "csaf-vex.json"))
+	if doc.Type != "VEX (CSAF 2.0)" || doc.Item != "statements" {
+		t.Fatalf("type %q item %q", doc.Type, doc.Item)
+	}
+	want := [][]string{
+		{"CVE-2024-6119", "not_affected", "vulnerable_code_not_in_execute_path", "acme/app 2.4.0 with openssl 3.3.1-r0"},
+		{"CVE-2024-6119", "not_affected", "component_not_present", "acme/app 2.4.1"},
+		{"CVE-2025-26519", "affected", "vendor_fix: Update to acme/app 2.4.1.", "acme/app 2.4.0 with musl 1.2.5-r0"},
+		{"CVE-2025-26519", "fixed", "vendor_fix: Fixed in acme/app 2.4.1, which ships musl 1.2.5-r9.", "acme/app 2.4.1 with musl 1.2.5-r9"},
+		{"CVE-2024-45337", "under_investigation", "", "acme/app 2.4.0 +1"},
+		{"ACME-2026-0007", "not_affected", "The endpoint is disabled in container builds.", "acme/app 2.4.0 +1"},
+		{"Weak default TLS ciphers", "affected", "", "app-2.3.0 +1"},
+		{"Weak default TLS ciphers", "recommended", "", "acme/app 2.4.1"},
+	}
+	if len(doc.Rows) != len(want) {
+		t.Fatalf("%d rows, want %d", len(doc.Rows), len(want))
+	}
+	for i, w := range want {
+		if strings.Join(doc.Rows[i].Cells, "|") != strings.Join(w, "|") {
+			t.Errorf("row %d = %q, want %q", i, doc.Rows[i].Cells, w)
+		}
+		if doc.Rows[i].Copy != w[0] {
+			t.Errorf("row %d copies %q", i, doc.Rows[i].Copy)
+		}
+	}
+	if doc.Rows[2].Severity != "high" || doc.Rows[4].Severity != "medium" || doc.Rows[3].Severity != "" {
+		t.Error("VEX status colors")
+	}
+	for label, value := range map[string]string{
+		"Publisher":  "ACME PSIRT",
+		"Title":      "VEX for acme/app 2.4",
+		"Advisory":   "ACME-VEX-2026-0042 version 3",
+		"Statements": "affected 2, fixed 1, not_affected 3, recommended 1, under_investigation 1",
+	} {
+		if got := fieldValue(doc, label); got != value {
+			t.Errorf("%s = %q, want %q", label, got, value)
+		}
+	}
+	for _, f := range doc.Fields {
+		if f.Label == "Released" && !f.Time.Equal(time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)) {
+			t.Errorf("released %v", f.Time)
+		}
+	}
+
+	// Security advisories share the model; without a predicate type of its
+	// own, CSAF in an attestation is recognized by its content.
+	advisory := `{"document":{"category":"csaf_security_advisory","csaf_version":"2.0","title":"Advisory",
+		"aggregate_severity":{"text":"Important"},"tracking":{"id":"RHSA-2026:0042","version":"2","status":"interim"}},
+		"product_tree":{"full_product_names":[{"name":"Product P","product_id":"p"}]},
+		"vulnerabilities":[{"cve":"CVE-2026-1","product_status":{"fixed":["p"]},
+		"remediations":[{"category":"vendor_fix","url":"https://example.com/fix","product_ids":["p"]}]}]}`
+	adv := parseOK(t, statementOf(t, "https://example.com/csaf", []byte(advisory)))
+	if adv.Type != "Security advisory (CSAF 2.0)" || fieldValue(adv, "Predicate") != "https://example.com/csaf" ||
+		fieldValue(adv, "Advisory") != "RHSA-2026:0042 version 2 (interim)" || fieldValue(adv, "Severity") != "Important" {
+		t.Errorf("advisory %q %+v", adv.Type, adv.Fields)
+	}
+	if strings.Join(adv.Rows[0].Cells, "|") != "CVE-2026-1|fixed|vendor_fix: https://example.com/fix|Product P" {
+		t.Errorf("advisory row %q", adv.Rows[0].Cells)
+	}
+
+	base := parseOK(t, []byte(`{"document":{"category":"csaf_base","csaf_version":"2.0"}}`))
+	if base.Type != "CSAF 2.0 csaf_base" || len(base.Rows) != 0 || fieldValue(base, "Statements") != "none" {
+		t.Errorf("base %q %+v", base.Type, base.Fields)
+	}
+	for _, doc := range []string{`{"document":{"csaf_version":"1.2"}}`, `{"document":"csaf"}`} {
+		if _, err := Parse([]byte(doc)); !errors.Is(err, ErrUnsupported) {
+			t.Errorf("%s: %v", doc, err)
+		}
 	}
 }
 
@@ -411,6 +508,7 @@ func TestParseErrors(t *testing.T) {
 		"bad SARIF":     `{"version":"2.1.0","runs":{}}`,
 		"bad Trivy":     `{"SchemaVersion":2,"Results":{}}`,
 		"bad OpenVEX":   `{"@context":"https://openvex.dev/ns","statements":{}}`,
+		"bad CSAF":      `{"document":{"csaf_version":"2.0"},"vulnerabilities":{}}`,
 	} {
 		if _, err := Parse([]byte(data)); err == nil {
 			t.Errorf("%s should fail", name)

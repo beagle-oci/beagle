@@ -271,6 +271,7 @@ func parseOpenVEX(data []byte) (*Document, error) {
 			Status        string          `json:"status"`
 			Justification string          `json:"justification"`
 			Impact        string          `json:"impact_statement"`
+			Action        string          `json:"action_statement"`
 		} `json:"statements"`
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
@@ -280,32 +281,42 @@ func parseOpenVEX(data []byte) (*Document, error) {
 		Type: "VEX (OpenVEX " + strings.TrimPrefix(d.Context, "https://openvex.dev/ns/") + ")",
 		Item: "statements",
 		Columns: []Column{{Title: "VULNERABILITY", Max: 24}, {Title: "STATUS", Max: 20},
-			{Title: "JUSTIFICATION", Max: 36}, {Title: "PRODUCTS"}},
+			{Title: "JUSTIFICATION / ACTION"}, {Title: "PRODUCTS"}},
 	}
 	counts := map[string]int{}
 	for _, s := range d.Statements {
 		vuln := vexName(s.Vulnerability)
 		counts[s.Status]++
-		severity := ""
-		switch s.Status {
-		case "affected":
-			severity = "high"
-		case "under_investigation":
-			severity = "medium"
-		}
 		doc.Rows = append(doc.Rows, Row{
-			Cells:    []string{vuln, s.Status, cmp.Or(s.Justification, s.Impact), vexProducts(s.Products)},
-			Severity: severity,
+			Cells:    []string{vuln, s.Status, oneLine(cmp.Or(s.Justification, s.Impact, s.Action)), vexProducts(s.Products)},
+			Severity: vexSeverity(s.Status),
 			Copy:     vuln,
 		})
 	}
+	doc.Fields = append(field("Author", d.Author), timeField("Timestamp", d.Timestamp)...)
+	doc.Fields = append(doc.Fields, Field{Label: "Statements", Value: statusSummary(counts)})
+	return doc, nil
+}
+
+// vexSeverity colors VEX statuses: affected like a high finding, under
+// investigation like a medium one.
+func vexSeverity(status string) string {
+	switch status {
+	case "affected":
+		return "high"
+	case "under_investigation":
+		return "medium"
+	}
+	return ""
+}
+
+// statusSummary lists how many statements have each status.
+func statusSummary(counts map[string]int) string {
 	var parts []string
 	for _, status := range sortedKeys(counts) {
 		parts = append(parts, fmt.Sprintf("%s %d", status, counts[status]))
 	}
-	doc.Fields = append(field("Author", d.Author), timeField("Timestamp", d.Timestamp)...)
-	doc.Fields = append(doc.Fields, Field{Label: "Statements", Value: cmp.Or(strings.Join(parts, ", "), "none")})
-	return doc, nil
+	return cmp.Or(strings.Join(parts, ", "), "none")
 }
 
 // vexName reads a vulnerability: a string before OpenVEX 0.2, an object
@@ -338,11 +349,16 @@ func vexProducts(raw json.RawMessage) string {
 			ids = append(ids, o.ID)
 		}
 	}
-	switch len(ids) {
+	return productList(ids)
+}
+
+// productList names the first product and counts the rest.
+func productList(names []string) string {
+	switch len(names) {
 	case 0:
 		return ""
 	case 1:
-		return ids[0]
+		return names[0]
 	}
-	return fmt.Sprintf("%s +%d", ids[0], len(ids)-1)
+	return fmt.Sprintf("%s +%d", names[0], len(names)-1)
 }

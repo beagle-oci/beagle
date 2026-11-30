@@ -8,8 +8,8 @@ import (
 	"github.com/opencontainers/go-digest"
 )
 
-// Demo documents for the content viewer: what syft, Trivy, GitHub Actions
-// and vexctl produce, trimmed to a handful of entries.
+// Demo documents for the content viewer: what syft, Trivy, GitHub Actions,
+// vexctl and a vendor's CSAF tooling produce, trimmed to a handful of entries.
 
 type demoPackage struct {
 	name, version, license, purl string
@@ -199,6 +199,63 @@ func openvexDocument() string {
 				"status": "affected", "action_statement": "Rebuild on musl 1.2.5-r9"},
 			{"vulnerability": map[string]string{"name": "CVE-2024-45337"}, "products": []map[string]string{{"@id": "pkg:oci/app"}},
 				"status": "under_investigation"},
+		},
+	}))
+}
+
+// csafVEX is a CSAF 2.0 VEX document about demo/app 0.9.0 and 1.0.0, answering
+// the findings of the demo scans.
+func csafVEX(name string, release digest.Digest) string {
+	now := time.Now().UTC().Format(time.RFC3339)
+	product := func(version, id string, helper map[string]string) map[string]any {
+		p := map[string]any{"category": "product_version", "name": version,
+			"product": map[string]any{"name": "demo/app " + version, "product_id": id}}
+		if helper != nil {
+			p["product"].(map[string]any)["product_identification_helper"] = helper
+		}
+		return p
+	}
+	purl := "pkg:oci/app@" + release.Algorithm().String() + "%3A" + release.Encoded() + "?repository_url=" + name
+	return string(mustJSON(map[string]any{
+		"document": map[string]any{
+			"category": "csaf_vex", "csaf_version": "2.0", "lang": "en",
+			"publisher": map[string]string{"category": "vendor", "name": "beagle demo PSIRT", "namespace": "https://beagle.example"},
+			"title":     "VEX for demo/app 0.9.0 and 1.0.0",
+			"tracking": map[string]any{
+				"id": "BEAGLE-VEX-2026-0001", "version": "2", "status": "final",
+				"initial_release_date": now, "current_release_date": now,
+				"revision_history": []map[string]string{
+					{"date": now, "number": "1", "summary": "Initial version."},
+					{"date": now, "number": "2", "summary": "Added CVE-2024-9143."},
+				},
+			},
+		},
+		"product_tree": map[string]any{
+			"branches": []map[string]any{{
+				"category": "vendor", "name": "beagle demo",
+				"branches": []map[string]any{{
+					"category": "product_name", "name": "demo/app",
+					"branches": []map[string]any{
+						product("0.9.0", "app-0.9.0", map[string]string{"purl": purl}),
+						product("1.0.0", "app-1.0.0", nil),
+					},
+				}},
+			}},
+		},
+		"vulnerabilities": []map[string]any{
+			{"cve": "CVE-2025-26519", "title": "musl: iconv out-of-bounds write",
+				"product_status": map[string][]string{"known_affected": {"app-0.9.0", "app-1.0.0"}},
+				"remediations": []map[string]any{{"category": "vendor_fix", "details": "Rebuild on musl 1.2.5-r9, planned for 1.0.1.",
+					"product_ids": []string{"app-0.9.0", "app-1.0.0"}}}},
+			{"cve": "CVE-2024-45337", "title": "golang.org/x/crypto/ssh: Misuse of ServerConfig.PublicKeyCallback",
+				"product_status": map[string][]string{"under_investigation": {"app-0.9.0"}}},
+			{"cve": "CVE-2024-6119", "title": "openssl: Possible denial of service in X.509 name checks",
+				"product_status": map[string][]string{"known_not_affected": {"app-0.9.0"}},
+				"flags":          []map[string]any{{"label": "vulnerable_code_not_in_execute_path", "product_ids": []string{"app-0.9.0"}}}},
+			{"cve": "CVE-2024-9143", "title": "openssl: Low-level invalid GF(2^m) parameters lead to OOB memory access",
+				"product_status": map[string][]string{"known_not_affected": {"app-0.9.0"}},
+				"threats": []map[string]any{{"category": "impact",
+					"details": "demo/app never passes explicit GF(2^m) curve parameters to openssl.", "product_ids": []string{"app-0.9.0"}}}},
 		},
 	}))
 }

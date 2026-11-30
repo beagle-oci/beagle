@@ -252,6 +252,11 @@ func (s *seeder) run(ctx context.Context) error {
 	if _, err := attach(ctx, app, old, bundleType, bundleAnnotations(predicateVuln), bundleType, string(vuln)); err != nil {
 		return err
 	}
+	// The vendor's answer to that scan: a CSAF VEX document.
+	if _, err := attach(ctx, app, old, "application/csaf+json", nil, "application/json",
+		csafVEX(app.Reference.Registry+"/"+app.Reference.Repository, old.Digest)); err != nil {
+		return err
+	}
 	if _, err := attach(ctx, app, index, "application/vnd.openvex+json", nil, "application/vnd.openvex+json", openvexDocument()); err != nil {
 		return err
 	}

@@ -70,7 +70,7 @@ internal/oci/        registry access (wraps oras-go v2), no UI code
   ocitest/           in-memory registry (+ fake Harbor API) and fixtures for tests
 internal/content/    parses SBOMs, provenance, scan reports and VEX into tables, no UI code
   content.go         Document model, Parse (unwraps bundles, DSSE, in-toto statements), generic predicates
-  sbom.go provenance.go vuln.go   SPDX/CycloneDX, SLSA v0.2/v1, SARIF/Trivy/cosign vuln/OpenVEX
+  sbom.go provenance.go vuln.go csaf.go   SPDX/CycloneDX, SLSA v0.2/v1, SARIF/Trivy/cosign vuln/OpenVEX, CSAF 2.0
   testdata/          real-world shaped samples of every format
 internal/sigverify/  cosign signature verification with sigstore-go (bundles, legacy .sig tags)
   sigtest/           virtual Sigstore instance that signs test and demo content
@@ -164,7 +164,10 @@ install.sh           curl | sh installer for GitHub release binaries
   and sniffs the format from the JSON, never from media types, because
   registries and tools label the same document differently. New formats get a
   parser that returns a `Document` and a case in `parse` / `parseStatement`,
-  plus a sample in `testdata`. `documentView` (`v` in the referrer tree and
+  plus a sample in `testdata`. Unknown predicate types are sniffed like plain
+  documents before falling back to key/value rows. VEX formats share the
+  OpenVEX status vocabulary (CSAF `known_affected` → `affected`, ...) and
+  columns, so filters work across them. `documentView` (`v` in the referrer tree and
   the manifest view) reads the selected layer, or the first layer that parses,
   capped at `maxDocumentSize`. Content is untrusted: never execute or follow
   anything in it, and keep the parsers tolerant of missing fields.

@@ -210,17 +210,19 @@ vulnerability ID or material of the selected row, and `y` shows the raw JSON.
 
 | Content | Formats | Shows |
 | ------- | ------- | ----- |
-| SBOM | SPDX 2.x JSON, CycloneDX JSON | Packages with version, type, license and purl; license summary |
+| SBOM | SPDX 2.x JSON, CycloneDX JSON 1.2 to 1.7 | Packages with version, type, license and purl; license summary |
 | Provenance | SLSA v0.2 (BuildKit, cosign), SLSA v1 (GitHub, BuildKit) | Builder, source, commit, workflow, build times; materials |
 | Vulnerability report | SARIF 2.1.0 (Trivy, Grype), Trivy JSON, cosign `vuln` attestations | Findings by severity with package, installed and fixed version |
-| VEX | OpenVEX 0.0.1 and 0.2.0 | Statements with status, justification and products |
+| VEX | OpenVEX 0.0.1 and 0.2.0, CSAF 2.0 (VEX and security advisories) | Statements with status, justification or action, and products |
 
 beagle unwraps what usually sits around these documents: Sigstore bundles and
 DSSE envelopes (`cosign attest`, legacy `.att` tags) and in-toto statements.
 BuildKit keeps its attestations (`docker buildx build --sbom --provenance`) in
 an attestation manifest inside the image index: open it and press `v` on a
-layer. Other in-toto predicates are shown as a list of keys and values.
-beagle reads documents up to 64 MiB.
+layer. beagle recognizes documents by their content, not by media or
+predicate types, so CSAF, which has neither, is found in any artifact or
+custom attestation. Other in-toto predicates are shown as a list of keys and
+values. beagle reads documents up to 64 MiB.
 
 ### Harbor
 
@@ -290,7 +292,8 @@ with a key; `make seed` writes its public key to `bin/demo-cosign.pub`.
 For the content viewer, `demo/app:v1.0.0` carries an SPDX SBOM, signed SLSA v1
 and CycloneDX attestations, an OpenVEX document and a legacy `.att` tag with
 SLSA v0.2 provenance; its arm64 image has a SARIF scan report. `v0.9.0` has a
-signed cosign `vuln` attestation, and `v1.1.0-rc.1` is built like
+signed cosign `vuln` attestation and a CSAF VEX document that answers it, and
+`v1.1.0-rc.1` is built like
 `docker buildx build --sbom --provenance`, with a BuildKit attestation manifest.
 
 The dev registries use ports 5050/5051 because macOS' AirPlay Receiver
@@ -308,8 +311,8 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
    next are Notation (trust policy and store) and expected signers per
    repository (with the config file, item 3)
 2. SBOM, attestation and vulnerability report viewer (`v`): done for SPDX,
-   CycloneDX, SLSA provenance, SARIF, Trivy JSON and OpenVEX; next is applying
-   VEX statements to the findings of a scan report
+   CycloneDX, SLSA provenance, SARIF, Trivy JSON, OpenVEX and CSAF; next is
+   applying VEX statements to the findings of a scan report
 3. Config file with registry contexts like kubeconfig (`:ctx`), per-registry
    settings, skins and aliases
 4. Compare two tags (layers, config, platforms, signatures)

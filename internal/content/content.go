@@ -1,6 +1,6 @@
 // Package content turns supply chain documents into something to look at:
 // SBOMs (SPDX, CycloneDX), build provenance (SLSA), vulnerability reports
-// (SARIF, Trivy, cosign vuln attestations) and VEX (OpenVEX).
+// (SARIF, Trivy, cosign vuln attestations) and VEX (OpenVEX, CSAF).
 //
 // Documents arrive plain or wrapped: in an in-toto statement, a DSSE
 // envelope, a Sigstore bundle or any stack of these. Parse unwraps them and
@@ -104,6 +104,8 @@ func parse(data []byte, depth int) (*Document, error) {
 		return parseTrivy(data)
 	case strings.Contains(str("@context"), "openvex"):
 		return parseOpenVEX(data)
+	case csafVersion(top["document"]) != "":
+		return parseCSAF(data)
 	}
 	return nil, ErrUnsupported
 }
@@ -156,7 +158,11 @@ func parseStatement(data []byte, depth int) (*Document, error) {
 	case pt == predicateCosignSign:
 		doc = &Document{Type: "cosign signature statement"}
 	default:
-		doc = genericPredicate(st.Predicate)
+		// A custom predicate (cosign attest --type custom) may still be a
+		// document beagle knows, like CSAF, which has no predicate type.
+		if doc, err = parse(st.Predicate, depth+1); err != nil {
+			doc, err = genericPredicate(st.Predicate), nil
+		}
 	}
 	if err != nil {
 		return nil, err
