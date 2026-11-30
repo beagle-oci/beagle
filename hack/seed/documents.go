@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/opencontainers/go-digest"
@@ -24,6 +25,7 @@ var demoPackages = []demoPackage{
 	{"musl", "1.2.5-r0", "MIT", "pkg:apk/alpine/musl@1.2.5-r0?arch=x86_64"},
 	{"zlib", "1.3.1-r1", "Zlib", "pkg:apk/alpine/zlib@1.3.1-r1?arch=x86_64"},
 	{"github.com/charmbracelet/bubbletea", "v1.3.10", "MIT", "pkg:golang/github.com/charmbracelet/bubbletea@v1.3.10"},
+	{"golang.org/x/crypto", "v0.28.0", "BSD-3-Clause", "pkg:golang/golang.org/x/crypto@v0.28.0"},
 	{"oras.land/oras-go/v2", "v2.7.0", "Apache-2.0", "pkg:golang/oras.land/oras-go/v2@v2.7.0"},
 	{"stdlib", "go1.27.4", "BSD-3-Clause", "pkg:golang/stdlib@1.27.4"},
 }
@@ -53,22 +55,63 @@ func spdxDocument() string {
 	}))
 }
 
+// cyclonedxDocument is what trivy image --format cyclonedx writes: the
+// packages and, linked to them, the vulnerabilities found.
 func cyclonedxDocument() json.RawMessage {
 	var comps []map[string]any
+	refs := map[string]string{}
 	for _, p := range demoPackages {
 		comps = append(comps, map[string]any{
-			"type": "library", "name": p.name, "version": p.version, "purl": p.purl,
+			"bom-ref": p.purl, "type": "library", "name": p.name, "version": p.version, "purl": p.purl,
 			"licenses": []map[string]any{{"expression": p.license}},
+		})
+		refs[p.name] = p.purl
+	}
+	var vulns []map[string]any
+	for _, f := range demoFindings {
+		vulns = append(vulns, map[string]any{
+			"id":             f.id,
+			"source":         map[string]string{"name": "nvd", "url": "https://nvd.nist.gov/vuln/detail/" + f.id},
+			"ratings":        []map[string]any{{"source": map[string]string{"name": "nvd"}, "severity": strings.ToLower(f.severity)}},
+			"description":    f.title,
+			"recommendation": "Upgrade " + f.pkg + " to version " + f.fixed,
+			"affects": []map[string]any{{"ref": refs[f.pkg],
+				"versions": []map[string]string{{"version": f.installed, "status": "affected"}}}},
 		})
 	}
 	return mustJSON(map[string]any{
 		"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
 		"metadata": map[string]any{
 			"timestamp": time.Now().UTC().Format(time.RFC3339),
-			"tools":     map[string]any{"components": []map[string]string{{"type": "application", "name": "syft", "version": "1.14.0"}}},
+			"tools":     map[string]any{"components": []map[string]string{{"type": "application", "name": "trivy", "version": "0.58.1"}}},
 			"component": map[string]string{"type": "container", "name": "demo/app", "version": "1.0.0"},
 		},
-		"components": comps,
+		"components":      comps,
+		"vulnerabilities": vulns,
+	})
+}
+
+// cyclonedxVEX answers the findings of the scans for the arm64 image, as a
+// CycloneDX VEX document.
+func cyclonedxVEX() json.RawMessage {
+	app := map[string]string{"ref": "demo-app"}
+	return mustJSON(map[string]any{
+		"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+		"metadata": map[string]any{
+			"timestamp": time.Now().UTC().Format(time.RFC3339),
+			"component": map[string]string{"bom-ref": "demo-app", "type": "container", "name": "demo/app", "version": "1.0.0"},
+		},
+		"vulnerabilities": []map[string]any{
+			{"id": "CVE-2025-26519", "affects": []map[string]string{app},
+				"analysis": map[string]any{"state": "exploitable", "response": []string{"update"},
+					"detail": "Rebuild on musl 1.2.5-r9, planned for 1.0.1."}},
+			{"id": "CVE-2024-45337", "affects": []map[string]string{app}, "analysis": map[string]any{"state": "in_triage"}},
+			{"id": "CVE-2024-6119", "affects": []map[string]string{app},
+				"analysis": map[string]any{"state": "not_affected", "justification": "code_not_reachable",
+					"detail": "demo/app never checks X.509 names."}},
+			{"id": "CVE-2024-9143", "affects": []map[string]string{app},
+				"analysis": map[string]any{"state": "not_affected", "justification": "requires_configuration"}},
+		},
 	})
 }
 

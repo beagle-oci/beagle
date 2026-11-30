@@ -125,10 +125,8 @@ func parseCSAF(data []byte) (*Document, error) {
 		typ = "Security advisory (" + version + ")"
 	}
 	doc := &Document{
-		Type: typ,
-		Item: "statements",
-		Columns: []Column{{Title: "VULNERABILITY", Max: 24}, {Title: "STATUS", Max: 20},
-			{Title: "JUSTIFICATION / ACTION"}, {Title: "PRODUCTS"}},
+		Type:  typ,
+		Table: vexTable(),
 	}
 
 	names := d.productNames()

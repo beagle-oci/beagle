@@ -44,9 +44,8 @@ func findingsDocument(format string, fields []Field, fs []finding) *Document {
 	})
 	doc := &Document{
 		Type: "Vulnerability report (" + format + ")",
-		Item: "findings",
-		Columns: []Column{{Title: "ID", Max: 24}, {Title: "SEVERITY", Max: 9}, {Title: "PACKAGE", Max: 28},
-			{Title: "INSTALLED", Max: 20}, {Title: "FIXED", Max: 20}, {Title: "TITLE"}},
+		Table: Table{Item: "findings", Columns: []Column{{Title: "ID", Max: 24}, {Title: "SEVERITY", Max: 9},
+			{Title: "PACKAGE", Max: 28}, {Title: "INSTALLED", Max: 20}, {Title: "FIXED", Max: 20}, {Title: "TITLE"}}},
 	}
 	counts := map[string]int{}
 	for _, f := range fs {
@@ -278,10 +277,8 @@ func parseOpenVEX(data []byte) (*Document, error) {
 		return nil, fmt.Errorf("OpenVEX: %w", err)
 	}
 	doc := &Document{
-		Type: "VEX (OpenVEX " + strings.TrimPrefix(d.Context, "https://openvex.dev/ns/") + ")",
-		Item: "statements",
-		Columns: []Column{{Title: "VULNERABILITY", Max: 24}, {Title: "STATUS", Max: 20},
-			{Title: "JUSTIFICATION / ACTION"}, {Title: "PRODUCTS"}},
+		Type:  "VEX (OpenVEX " + strings.TrimPrefix(d.Context, "https://openvex.dev/ns/") + ")",
+		Table: vexTable(),
 	}
 	counts := map[string]int{}
 	for _, s := range d.Statements {
@@ -296,6 +293,12 @@ func parseOpenVEX(data []byte) (*Document, error) {
 	doc.Fields = append(field("Author", d.Author), timeField("Timestamp", d.Timestamp)...)
 	doc.Fields = append(doc.Fields, Field{Label: "Statements", Value: statusSummary(counts)})
 	return doc, nil
+}
+
+// vexTable is the table of VEX statements every VEX format shares.
+func vexTable() Table {
+	return Table{Item: "statements", Columns: []Column{{Title: "VULNERABILITY", Max: 24}, {Title: "STATUS", Max: 20},
+		{Title: "JUSTIFICATION / ACTION"}, {Title: "PRODUCTS"}}}
 }
 
 // vexSeverity colors VEX statuses: affected like a high finding, under

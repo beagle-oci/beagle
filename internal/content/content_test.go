@@ -180,6 +180,92 @@ func TestCycloneDX17Licenses(t *testing.T) {
 	}
 }
 
+func TestCycloneDXVEX(t *testing.T) {
+	doc := parseOK(t, load(t, "cyclonedx-vex.json"))
+	if doc.Type != "VEX (CycloneDX 1.6)" || doc.Item != "statements" || len(doc.More) != 0 {
+		t.Fatalf("type %q item %q, %d more tables", doc.Type, doc.Item, len(doc.More))
+	}
+	want := [][]string{
+		{"CVE-2024-6119", "not_affected", "code_not_reachable", "pkg:apk/alpine/libssl3@3.3.1-r0"}, // BOM-Link into another BOM
+		{"CVE-2025-26519", "affected", "update: Rebuild on musl 1.2.5-r9.", "acme/app 2.4.0"},
+		{"CVE-2024-45337", "under_investigation", "", "gomod-crypto +1"},
+		{"CVE-2023-0001", "not_affected", "false_positive", "acme/app 2.4.0"},
+		{"CVE-2023-0002", "fixed", "update", "acme/app 2.4.0"},
+		{"CVE-2023-0003", "fixed", "Fixed in 2.4.1.", "acme/app 2.4.0"},
+		{"CVE-2023-0004", "not_affected", "", "acme/app 2.4.0"}, // no analysis: the affected versions say
+		{"CVE-2023-0005", "unknown", "Upgrade to 2.5.", "acme/app 2.4.0"},
+		{"CVE-2023-0006", "affected", "", "acme/app 2.4.0"},
+	}
+	if len(doc.Rows) != len(want) {
+		t.Fatalf("%d rows, want %d", len(doc.Rows), len(want))
+	}
+	for i, w := range want {
+		if strings.Join(doc.Rows[i].Cells, "|") != strings.Join(w, "|") {
+			t.Errorf("row %d = %q, want %q", i, doc.Rows[i].Cells, w)
+		}
+	}
+	if doc.Rows[1].Severity != "high" || doc.Rows[2].Severity != "medium" || doc.Rows[0].Copy != "CVE-2024-6119" {
+		t.Error("VEX status colors or copy value")
+	}
+	if fieldValue(doc, "Name") != "acme/app 2.4.0" ||
+		fieldValue(doc, "Statements") != "affected 2, fixed 2, not_affected 3, under_investigation 1, unknown 1" ||
+		fieldValue(doc, "Packages") != "" {
+		t.Errorf("fields %+v", doc.Fields)
+	}
+}
+
+func TestCycloneDXWithVulnerabilities(t *testing.T) {
+	// Trivy's CycloneDX output: components plus vulnerabilities without an
+	// analysis, as a second table.
+	doc := parseOK(t, load(t, "cyclonedx-trivy.json"))
+	if doc.Type != "SBOM (CycloneDX 1.6)" || doc.Item != "packages" || len(doc.Rows) != 4 || len(doc.More) != 1 {
+		t.Fatalf("type %q item %q rows %d, %d more tables", doc.Type, doc.Item, len(doc.Rows), len(doc.More))
+	}
+	if tables := doc.Tables(); len(tables) != 2 || tables[1].Item != "findings" {
+		t.Fatalf("tables %+v", tables)
+	}
+	want := [][]string{
+		{"CVE-2020-9548", "critical", "com.fasterxml.jackson.core/jackson-databind", "2.9.1", "2.9.10.4"},
+		{"CVE-2020-8165", "high", "activerecord", "6.0.2.1", "6.0.3.1"},
+		{"CVE-2020-8165", "high", "activesupport", "6.0.2.1", "6.0.3.1, 5.2.4.3"},
+		{"CVE-2024-6119", "high", "libssl3", "3.3.1-r0", "3.3.2-r0"},
+		{"CVE-2025-0002", "low", "", "", ""},
+		{"CVE-2025-0001", "unknown", "pkg:golang/stdlib@1.22.0", "1.22.0", ""},
+	}
+	findings := doc.More[0].Rows
+	if len(findings) != len(want) {
+		t.Fatalf("%d findings, want %d", len(findings), len(want))
+	}
+	for i, w := range want {
+		if got := strings.Join(findings[i].Cells[:5], "|"); got != strings.Join(w, "|") {
+			t.Errorf("finding %d = %s, want %q", i, got, w)
+		}
+	}
+	if title := findings[3].Cells[5]; !strings.HasPrefix(title, "Applications performing certificate name checks (e.g.,") {
+		t.Errorf("title %q", title)
+	}
+	if fieldValue(doc, "Findings") != "1 critical, 3 high, 1 low, 1 unknown" || fieldValue(doc, "Packages") != "4" ||
+		fieldValue(doc, "Tools") != "trivy 0.58.1" {
+		t.Errorf("fields %+v", doc.Fields)
+	}
+
+	// The same vulnerabilities without components: a report on its own.
+	var bom map[string]any
+	if err := json.Unmarshal(load(t, "cyclonedx-trivy.json"), &bom); err != nil {
+		t.Fatal(err)
+	}
+	delete(bom, "components")
+	data, _ := json.Marshal(bom)
+	report := parseOK(t, data)
+	if report.Type != "Vulnerability report (CycloneDX 1.6)" || report.Item != "findings" || len(report.Rows) != 6 ||
+		fieldValue(report, "Name") != "ghcr.io/example/app:2.4.0" {
+		t.Errorf("report %q %q rows %d %+v", report.Type, report.Item, len(report.Rows), report.Fields)
+	}
+	if report.Rows[0].Cells[2] != "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.9.1" {
+		t.Errorf("unresolved reference %q", report.Rows[0].Cells[2])
+	}
+}
+
 func TestLicenseSummary(t *testing.T) {
 	var pkgs []pkg
 	for i, l := range []string{"A", "A", "B", "C", "D", "E", "F", "G", ""} {

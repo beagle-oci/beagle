@@ -267,6 +267,15 @@ func (s *seeder) run(ctx context.Context) error {
 	if _, err := attach(ctx, app, arm64, "application/sarif+json", nil, "application/sarif+json", sarifReport()); err != nil {
 		return err
 	}
+	// cosign attest --type cyclonedx with a CycloneDX VEX: the answer to
+	// the SARIF report.
+	cdxVEX, err := s.sigstore.AttestPredicate(arm64.Digest, predicateCycloneDX, cyclonedxVEX(), demoSigner, demoIssuer)
+	if err != nil {
+		return err
+	}
+	if _, err := attach(ctx, app, arm64, bundleType, bundleAnnotations(predicateCycloneDX), bundleType, string(cdxVEX)); err != nil {
+		return err
+	}
 	log.Printf("attached signature %s, SBOM %s and more", sig.Digest, sbom.Digest)
 
 	// cosign < v3 stored signatures and attestations under digest tags.

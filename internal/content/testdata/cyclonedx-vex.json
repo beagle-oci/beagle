@@ -1,0 +1,36 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:9c1d1c1e-6a8e-4c8f-9a3e-2b7f0d6c4e11",
+  "version": 3,
+  "metadata": {
+    "timestamp": "2026-11-26T09:15:00Z",
+    "component": {"bom-ref": "acme-app", "type": "container", "name": "acme/app", "version": "2.4.0"}
+  },
+  "vulnerabilities": [
+    {
+      "id": "CVE-2024-6119",
+      "source": {"name": "NVD", "url": "https://nvd.nist.gov/vuln/detail/CVE-2024-6119"},
+      "analysis": {"state": "not_affected", "justification": "code_not_reachable", "response": ["will_not_fix"],
+                   "detail": "acme/app never checks X.509 names with otherName subject alternative names."},
+      "affects": [{"ref": "urn:cdx:3e671687-395b-41f5-a30f-a58921a69b79/1#pkg%3Aapk%2Falpine%2Flibssl3%403.3.1-r0"}]
+    },
+    {
+      "id": "CVE-2025-26519",
+      "analysis": {"state": "exploitable", "response": ["update"], "detail": "Rebuild on\n musl 1.2.5-r9."},
+      "affects": [{"ref": "acme-app"}]
+    },
+    {
+      "id": "CVE-2024-45337",
+      "analysis": {"state": "in_triage"},
+      "affects": [{"ref": "urn:cdx:3e671687-395b-41f5-a30f-a58921a69b79/1#gomod-crypto"}, {"ref": "acme-app"}]
+    },
+    {"id": "CVE-2023-0001", "analysis": {"state": "false_positive"}, "affects": [{"ref": "acme-app"}]},
+    {"id": "CVE-2023-0002", "analysis": {"state": "resolved_with_pedigree", "response": ["update"]}, "affects": [{"ref": "acme-app"}]},
+    {"id": "CVE-2023-0003", "analysis": {"state": "resolved", "detail": "Fixed in 2.4.1."}, "affects": [{"ref": "acme-app"}]},
+    {"id": "CVE-2023-0004", "affects": [{"ref": "acme-app", "versions": [{"version": "2.4.0", "status": "unaffected"}]}]},
+    {"id": "CVE-2023-0005", "recommendation": "Upgrade to 2.5."},
+    {"id": "CVE-2023-0006", "affects": [{"ref": "acme-app", "versions": [{"version": "2.4.0", "status": "affected"}]}]}
+  ]
+}

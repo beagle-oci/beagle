@@ -212,8 +212,14 @@ vulnerability ID or material of the selected row, and `y` shows the raw JSON.
 | ------- | ------- | ----- |
 | SBOM | SPDX 2.x JSON, CycloneDX JSON 1.2 to 1.7 | Packages with version, type, license and purl; license summary |
 | Provenance | SLSA v0.2 (BuildKit, cosign), SLSA v1 (GitHub, BuildKit) | Builder, source, commit, workflow, build times; materials |
-| Vulnerability report | SARIF 2.1.0 (Trivy, Grype), Trivy JSON, cosign `vuln` attestations | Findings by severity with package, installed and fixed version |
-| VEX | OpenVEX 0.0.1 and 0.2.0, CSAF 2.0 (VEX and security advisories) | Statements with status, justification or action, and products |
+| Vulnerability report | SARIF 2.1.0 (Trivy, Grype), Trivy JSON, cosign `vuln` attestations, CycloneDX vulnerabilities | Findings by severity with package, installed and fixed version |
+| VEX | OpenVEX 0.0.1 and 0.2.0, CSAF 2.0 (VEX and security advisories), CycloneDX VEX (1.4 to 1.7) | Statements with status, justification or action, and products |
+
+A CycloneDX SBOM that also lists vulnerabilities, as `trivy image --format
+cyclonedx` writes it, has two tables: `tab` switches between the packages and
+the findings (or VEX statements, if the vulnerabilities carry an analysis).
+All VEX formats use the OpenVEX statuses (`affected`, `not_affected`, `fixed`,
+`under_investigation`), so one filter finds a status in each of them.
 
 beagle unwraps what usually sits around these documents: Sigstore bundles and
 DSSE envelopes (`cosign attest`, legacy `.att` tags) and in-toto statements.
@@ -241,6 +247,7 @@ users, so the header may show "version hidden".
 | `r`              | Referrer tree of the selected tag / manifest        |
 | `y`              | Raw manifest JSON                                   |
 | `v`              | View an SBOM, provenance, scan report or VEX        |
+| `tab`            | Next table of a document (packages, findings)       |
 | `s`              | Go to the subject of a referrer                     |
 | `c`              | Copy the reference to the clipboard (OSC 52)        |
 | `a`              | Show/hide `sha256-*` tags in the tag list           |
@@ -289,9 +296,10 @@ with a key; `make seed` writes its public key to `bin/demo-cosign.pub`.
 `make run-demo` expects `release@beagle.example` as signer, so
 `demo/docs:latest`, signed by someone else, shows up as untrusted.
 
-For the content viewer, `demo/app:v1.0.0` carries an SPDX SBOM, signed SLSA v1
-and CycloneDX attestations, an OpenVEX document and a legacy `.att` tag with
-SLSA v0.2 provenance; its arm64 image has a SARIF scan report. `v0.9.0` has a
+For the content viewer, `demo/app:v1.0.0` carries an SPDX SBOM, a signed SLSA
+v1 attestation, a signed CycloneDX SBOM with vulnerabilities, an OpenVEX
+document and a legacy `.att` tag with SLSA v0.2 provenance; its arm64 image
+has a SARIF scan report and a signed CycloneDX VEX that answers it. `v0.9.0` has a
 signed cosign `vuln` attestation and a CSAF VEX document that answers it, and
 `v1.1.0-rc.1` is built like
 `docker buildx build --sbom --provenance`, with a BuildKit attestation manifest.
@@ -311,8 +319,9 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
    next are Notation (trust policy and store) and expected signers per
    repository (with the config file, item 3)
 2. SBOM, attestation and vulnerability report viewer (`v`): done for SPDX,
-   CycloneDX, SLSA provenance, SARIF, Trivy JSON, OpenVEX and CSAF; next is
-   applying VEX statements to the findings of a scan report
+   CycloneDX (SBOM, vulnerabilities and VEX), SLSA provenance, SARIF, Trivy
+   JSON, OpenVEX and CSAF; next is applying VEX statements to the findings of
+   a scan report
 3. Config file with registry contexts like kubeconfig (`:ctx`), per-registry
    settings, skins and aliases
 4. Compare two tags (layers, config, platforms, signatures)

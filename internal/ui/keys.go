@@ -27,6 +27,7 @@ type keyMap struct {
 	Subject   key.Binding
 	Copy      key.Binding
 	View      key.Binding
+	NextTable key.Binding
 	ToggleAll key.Binding
 	Sort      key.Binding
 }
@@ -56,6 +57,7 @@ var keys = keyMap{
 	Subject:   key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "go to subject")),
 	Copy:      key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "copy reference")),
 	View:      key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "view SBOM/report")),
+	NextTable: key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next table")),
 	ToggleAll: key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "toggle sha256-* tags")),
 	Sort:      key.NewBinding(key.WithKeys("o"), key.WithHelp("o", "sort: registry/newest/name")),
 }

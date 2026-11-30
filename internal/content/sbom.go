@@ -20,9 +20,9 @@ func sbomDocument(format string, fields []Field, pkgs []pkg) *Document {
 		return cmp.Or(cmp.Compare(strings.ToLower(a.name), strings.ToLower(b.name)), cmp.Compare(a.version, b.version))
 	})
 	doc := &Document{
-		Type:    "SBOM (" + format + ")",
-		Item:    "packages",
-		Columns: []Column{{Title: "NAME"}, {Title: "VERSION", Max: 24}, {Title: "TYPE", Max: 10}, {Title: "LICENSE", Max: 28}, {Title: "PURL"}},
+		Type: "SBOM (" + format + ")",
+		Table: Table{Item: "packages", Columns: []Column{{Title: "NAME"}, {Title: "VERSION", Max: 24},
+			{Title: "TYPE", Max: 10}, {Title: "LICENSE", Max: 28}, {Title: "PURL"}}},
 	}
 	for _, p := range pkgs {
 		typ := p.typ
@@ -132,6 +132,7 @@ func parseSPDX(data []byte) (*Document, error) {
 }
 
 type cdxComponent struct {
+	BOMRef     string         `json:"bom-ref"`
 	Type       string         `json:"type"`
 	Group      string         `json:"group"`
 	Name       string         `json:"name"`
@@ -198,16 +199,21 @@ func parseCycloneDX(data []byte) (*Document, error) {
 			Tools     json.RawMessage `json:"tools"`
 			Component *cdxComponent   `json:"component"`
 		} `json:"metadata"`
-		Components []cdxComponent `json:"components"`
+		Components      []cdxComponent     `json:"components"`
+		Vulnerabilities []cdxVulnerability `json:"vulnerabilities"`
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
 		return nil, fmt.Errorf("CycloneDX: %w", err)
 	}
+	bom := cdxBOM{version: d.SpecVersion, components: map[string]cdxComponent{}}
 	var pkgs []pkg
 	var walk func([]cdxComponent)
 	walk = func(cs []cdxComponent) {
 		for _, c := range cs {
 			pkgs = append(pkgs, pkg{name: c.fullName(), version: c.Version, license: c.license(), purl: c.Purl, typ: c.Type})
+			if c.BOMRef != "" {
+				bom.components[c.BOMRef] = c
+			}
 			walk(c.Components)
 		}
 	}
@@ -215,15 +221,27 @@ func parseCycloneDX(data []byte) (*Document, error) {
 
 	var fields []Field
 	if c := d.Metadata.Component; c != nil {
-		name := c.fullName()
-		if c.Version != "" {
-			name += " " + c.Version
+		bom.subject = strings.TrimSpace(c.fullName() + " " + c.Version)
+		if c.BOMRef != "" {
+			bom.components[c.BOMRef] = *c
 		}
-		fields = append(fields, field("Name", name)...)
+		fields = append(fields, field("Name", bom.subject)...)
 	}
 	fields = append(fields, timeField("Created", d.Metadata.Timestamp)...)
 	fields = append(fields, field("Tools", cdxTools(d.Metadata.Tools))...)
-	return sbomDocument("CycloneDX "+d.SpecVersion, fields, pkgs), nil
+
+	vulns := cdxVulnerabilities(bom, d.Vulnerabilities)
+	if vulns != nil && len(pkgs) == 0 {
+		// A VEX document or vulnerability report on its own.
+		vulns.Fields = append(fields, vulns.Fields...)
+		return vulns, nil
+	}
+	doc := sbomDocument("CycloneDX "+d.SpecVersion, fields, pkgs)
+	if vulns != nil {
+		doc.Fields = append(doc.Fields, vulns.Fields...)
+		doc.More = append(doc.More, vulns.Table)
+	}
+	return doc, nil
 }
 
 // cdxTools names the tools of a CycloneDX BOM: a list before 1.5, an

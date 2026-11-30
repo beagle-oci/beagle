@@ -1,6 +1,7 @@
 // Package content turns supply chain documents into something to look at:
 // SBOMs (SPDX, CycloneDX), build provenance (SLSA), vulnerability reports
-// (SARIF, Trivy, cosign vuln attestations) and VEX (OpenVEX, CSAF).
+// (SARIF, Trivy, cosign vuln attestations, CycloneDX) and VEX (OpenVEX, CSAF,
+// CycloneDX).
 //
 // Documents arrive plain or wrapped: in an in-toto statement, a DSSE
 // envelope, a Sigstore bundle or any stack of these. Parse unwraps them and
@@ -23,10 +24,23 @@ type Document struct {
 	Type string
 	// Fields summarize the document.
 	Fields []Field
+	// Table is the main table. More holds further tables, like the
+	// vulnerabilities of an SBOM that also lists them.
+	Table
+	More []Table
+}
+
+// Table is a table of items.
+type Table struct {
 	// Item names the rows, e.g. "packages" or "findings".
 	Item    string
 	Columns []Column
 	Rows    []Row
+}
+
+// Tables returns the main table followed by the others.
+func (d *Document) Tables() []Table {
+	return append([]Table{d.Table}, d.More...)
 }
 
 // Field is a labeled summary value. Time is set for points in time, so the
@@ -190,9 +204,8 @@ func parseStatement(data []byte, depth int) (*Document, error) {
 // genericPredicate shows an unknown predicate as flattened key/value rows.
 func genericPredicate(raw json.RawMessage) *Document {
 	doc := &Document{
-		Type:    "in-toto statement",
-		Item:    "values",
-		Columns: []Column{{Title: "KEY", Max: 60}, {Title: "VALUE"}},
+		Type:  "in-toto statement",
+		Table: Table{Item: "values", Columns: []Column{{Title: "KEY", Max: 60}, {Title: "VALUE"}}},
 	}
 	var v any
 	dec := json.NewDecoder(bytes.NewReader(raw))

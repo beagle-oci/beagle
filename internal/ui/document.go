@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -30,7 +31,8 @@ func hasContent(k oci.Kind) bool {
 
 // documentView shows an SBOM, provenance, vulnerability report or VEX
 // document: a summary and a filterable table of packages, materials,
-// findings or statements.
+// findings or statements. Documents with several tables (an SBOM that also
+// lists vulnerabilities) switch between them with tab.
 type documentView struct {
 	baseView
 	repo     string
@@ -39,7 +41,10 @@ type documentView struct {
 	layer  *ocispec.Descriptor
 	source ocispec.Descriptor
 	doc    *content.Document
-	list   *list[content.Row]
+	tables []content.Table
+	// table is the index of the table shown.
+	table int
+	list  *list[content.Row]
 }
 
 type documentLoadedMsg struct {
@@ -55,10 +60,11 @@ func newDocumentView(repo string, manifest ocispec.Descriptor, layer *ocispec.De
 	v := &documentView{repo: repo, manifest: manifest, layer: layer}
 	v.list = newList(nil, func(r content.Row) []string { return r.Cells }, func(content.Row) lipgloss.Style { return styleRow })
 	v.list.cell = func(r content.Row, col int) *lipgloss.Style {
-		if v.doc == nil || col >= len(v.doc.Columns) {
+		cols := v.current().Columns
+		if col >= len(cols) {
 			return nil
 		}
-		switch v.doc.Columns[col].Title {
+		switch cols[col].Title {
 		case "SEVERITY", "STATUS":
 			return severityStyle(r.Severity)
 		}
@@ -82,11 +88,31 @@ func severityStyle(s string) *lipgloss.Style {
 
 func (v *documentView) crumb() string { return "content" }
 
-func (v *documentView) title() string {
-	if v.doc != nil && v.doc.Item != "" {
-		return v.doc.Item
+// current returns the table shown.
+func (v *documentView) current() content.Table {
+	if v.table >= len(v.tables) {
+		return content.Table{}
 	}
-	return "content"
+	return v.tables[v.table]
+}
+
+// showTable puts the current table into the list.
+func (v *documentView) showTable() {
+	t := v.current()
+	cols := make([]column, len(t.Columns))
+	for i, c := range t.Columns {
+		cols[i] = column{title: c.Title, max: c.Max}
+		if c.Max == 0 {
+			cols[i].flex = 1
+		}
+	}
+	v.list.cols = cols
+	v.list.setItems(t.Rows)
+	v.layout()
+}
+
+func (v *documentView) title() string {
+	return cmp.Or(v.current().Item, "content")
 }
 
 func (v *documentView) subject() string {
@@ -101,22 +127,24 @@ func (v *documentView) count() int {
 }
 
 func (v *documentView) hints() []hint {
-	return []hint{{"c", "copy " + copyWhat(v.doc)}, hintOf(keys.Raw), hintOf(keys.Reload)}
+	h := []hint{{"c", "copy " + copyWhat(v.current().Item)}, hintOf(keys.Raw), hintOf(keys.Reload)}
+	if n := len(v.tables); n > 1 {
+		h = append([]hint{{"tab", v.tables[(v.table+1)%n].Item}}, h...)
+	}
+	return h
 }
 
-// copyWhat names what c copies in a document.
-func copyWhat(doc *content.Document) string {
-	if doc != nil {
-		switch doc.Item {
-		case "packages":
-			return "purl"
-		case "findings":
-			return "ID"
-		case "materials":
-			return "URI"
-		case "statements":
-			return "vulnerability"
-		}
+// copyWhat names what c copies in a table of items.
+func copyWhat(item string) string {
+	switch item {
+	case "packages":
+		return "purl"
+	case "findings":
+		return "ID"
+	case "materials":
+		return "URI"
+	case "statements":
+		return "vulnerability"
 	}
 	return "value"
 }
@@ -189,18 +217,16 @@ func (v *documentView) update(e *env, msg tea.Msg) tea.Cmd {
 			return nil
 		}
 		v.doc, v.source = msg.doc, msg.source
-		cols := make([]column, len(v.doc.Columns))
-		for i, c := range v.doc.Columns {
-			cols[i] = column{title: c.Title, max: c.Max}
-			if c.Max == 0 {
-				cols[i].flex = 1
-			}
-		}
-		v.list.cols = cols
-		v.list.setItems(v.doc.Rows)
-		v.layout()
+		v.tables = v.doc.Tables()
+		v.table = min(v.table, len(v.tables)-1)
+		v.showTable()
 	case tea.KeyMsg:
 		switch {
+		case key.Matches(msg, keys.NextTable):
+			if len(v.tables) > 1 {
+				v.table = (v.table + 1) % len(v.tables)
+				v.showTable()
+			}
 		case key.Matches(msg, keys.Reload):
 			return v.init(e)
 		case key.Matches(msg, keys.Raw):
@@ -245,10 +271,12 @@ func (v *documentView) render() string {
 		return centered(v.width, v.height, styleError.Render(v.err.Error()))
 	case v.doc == nil:
 		return centered(v.width, v.height, styleMuted.Render("Loading content…"))
-	case len(v.doc.Rows) == 0 && v.doc.Item == "":
+	}
+	switch t := v.current(); {
+	case len(t.Rows) == 0 && t.Item == "":
 		return v.summary()
-	case len(v.doc.Rows) == 0:
-		return v.summary() + "\n\n" + styleMuted.Render(fmt.Sprintf(" No %s.", v.doc.Item))
+	case len(t.Rows) == 0:
+		return v.summary() + "\n\n" + styleMuted.Render(fmt.Sprintf(" No %s.", t.Item))
 	}
 	return v.summary() + "\n\n" + v.list.view()
 }

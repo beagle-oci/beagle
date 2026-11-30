@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"github.com/beagle-oci/beagle/internal/content"
@@ -25,9 +26,9 @@ func testdata(t *testing.T, name string) string {
 	return string(b)
 }
 
-// contentRegistry adds content/app:v1, an image with an SPDX SBOM, a SARIF
-// report, OpenVEX and CSAF VEX documents and a signed SLSA provenance
-// attached, and
+// contentRegistry adds content/app:v1, an image with an SPDX SBOM, a
+// CycloneDX SBOM with vulnerabilities, a SARIF report, OpenVEX and CSAF VEX
+// documents, and a signed SLSA provenance and CycloneDX VEX attached, and
 // content/app:buildx, a BuildKit-style attestation manifest with an SBOM and
 // a provenance statement as two layers.
 func contentRegistry(t *testing.T) *ocitest.Registry {
@@ -44,6 +45,12 @@ func contentRegistry(t *testing.T) *ocitest.Registry {
 	ocitest.PushArtifact(r, contentRepo, app, "application/sarif+json", nil, "application/sarif+json", testdata(t, "sarif-trivy.json"))
 	ocitest.PushArtifact(r, contentRepo, app, "application/vnd.openvex+json", nil, "application/vnd.openvex+json", testdata(t, "openvex.json"))
 	ocitest.PushArtifact(r, contentRepo, app, "application/csaf+json", nil, "application/json", testdata(t, "csaf-vex.json"))
+	ocitest.PushArtifact(r, contentRepo, app, "application/vnd.cyclonedx+json", nil, "application/vnd.cyclonedx+json", testdata(t, "cyclonedx-trivy.json"))
+	vex := must(t)(s.AttestPredicate(app.Digest, "https://cyclonedx.org/bom", json.RawMessage(testdata(t, "cyclonedx-vex.json")), alice, issuer))
+	ocitest.PushArtifact(r, contentRepo, app, bundleType, map[string]string{
+		oci.AnnotationSigstoreContent:       "dsse-envelope",
+		oci.AnnotationSigstorePredicateType: "https://cyclonedx.org/bom",
+	}, bundleType, string(vex))
 	var prov struct {
 		Predicate json.RawMessage `json:"predicate"`
 	}
@@ -114,6 +121,7 @@ func TestDocumentViewReportsAndProvenance(t *testing.T) {
 	}{
 		{"sarif", []string{"findings(", "Vulnerability report (SARIF 2.1.0)", "1 critical, 1 high, 1 low", "CVE-2026-0001", "libssl3", "3.3.2-r0"}},
 		{"openvex", []string{"statements(", "VEX (OpenVEX v0.2.0)", "not_affected", "under_investigation"}},
+		{"cyclonedx.org/bom", []string{"statements(", "VEX (CycloneDX 1.6)", "Predicate:", "code_not_reachable", "update: Rebuild on musl"}},
 		{"csaf", []string{"statements(", "VEX (CSAF 2.0)", "ACME PSIRT", "ACME-VEX-2026-0042 version 3", "JUSTIFICATION / ACTION", "vulnerable_code_not_in_execute_path"}},
 		{"slsa.dev/provenance/v1", []string{"materials(", "Provenance (SLSA v1)", "Builder:", "Commit:", "7ab9421f0e1d2c3b4a5968778695a4b3c2d1e0f9", "git+https://github.com/beagle-oci/beagle"}},
 	} {
@@ -125,6 +133,24 @@ func TestDocumentViewReportsAndProvenance(t *testing.T) {
 			h.expect(c.filter, c.want...)
 		})
 	}
+}
+
+func TestDocumentViewTables(t *testing.T) {
+	r := contentRegistry(t)
+	h := newHarness(t, r, Options{Repository: contentRepo, Reference: "v1"})
+	h.expect("manifest", "manifest(")
+	openReferrer(h, "cyclonedx+json")
+	h.key("v")
+	h.expect("packages", "packages(content/app@", "SBOM (CycloneDX 1.6)", "Findings:", "1 critical, 3 high", "<tab>", "jackson-databind")
+
+	h.key("tab")
+	h.expect("findings", "findings(content/app@", "SEVERITY", "FIXED", "CVE-2020-9548", "2.9.10.4", "6.0.3.1, 5.2.4.3")
+	h.key("c")
+	if h.copied != "CVE-2020-9548" {
+		t.Fatalf("copied %q", h.copied)
+	}
+	h.key("tab")
+	h.expect("back to packages", "packages(content/app@", "PURL")
 }
 
 func TestDocumentViewLayers(t *testing.T) {
@@ -156,12 +182,9 @@ func TestDocumentViewLayers(t *testing.T) {
 
 func TestDocumentHelpers(t *testing.T) {
 	for item, want := range map[string]string{"packages": "purl", "findings": "ID", "materials": "URI", "statements": "vulnerability", "values": "value"} {
-		if got := copyWhat(&content.Document{Item: item}); got != want {
+		if got := copyWhat(item); got != want {
 			t.Errorf("copyWhat(%s) = %q", item, got)
 		}
-	}
-	if copyWhat(nil) != "value" {
-		t.Error("copyWhat(nil)")
 	}
 	if severityStyle("low") != nil || severityStyle("critical") == nil {
 		t.Error("severity styles")
@@ -181,9 +204,12 @@ func TestDocumentHelpers(t *testing.T) {
 	if out := v.render(); !strings.Contains(out, "cosign signature statement") || strings.Contains(out, "No ") {
 		t.Errorf("statement without rows:\n%s", out)
 	}
-	v.update(&env{}, documentLoadedMsg{doc: &content.Document{Type: "SBOM", Item: "packages", Columns: []content.Column{{Title: "NAME"}}}})
+	v.update(&env{}, documentLoadedMsg{doc: &content.Document{Type: "SBOM", Table: content.Table{Item: "packages", Columns: []content.Column{{Title: "NAME"}}}}})
 	if out := v.render(); !strings.Contains(out, "No packages.") {
 		t.Errorf("empty SBOM:\n%s", out)
+	}
+	if v.update(&env{}, tea.KeyMsg{Type: tea.KeyTab}); v.title() != "packages" {
+		t.Error("tab with one table should stay put")
 	}
 }
 

@@ -69,8 +69,9 @@ internal/oci/        registry access (wraps oras-go v2), no UI code
   details.go         Attachments (signature formats and refs, attached kinds) and Created (build time)
   ocitest/           in-memory registry (+ fake Harbor API) and fixtures for tests
 internal/content/    parses SBOMs, provenance, scan reports and VEX into tables, no UI code
-  content.go         Document model, Parse (unwraps bundles, DSSE, in-toto statements), generic predicates
+  content.go         Document model (fields + tables), Parse (unwraps bundles, DSSE, in-toto statements), generic predicates
   sbom.go provenance.go vuln.go csaf.go   SPDX/CycloneDX, SLSA v0.2/v1, SARIF/Trivy/cosign vuln/OpenVEX, CSAF 2.0
+  cdxvulns.go        CycloneDX vulnerabilities: findings, or VEX statements when analyzed
   testdata/          real-world shaped samples of every format
 internal/sigverify/  cosign signature verification with sigstore-go (bundles, legacy .sig tags)
   sigtest/           virtual Sigstore instance that signs test and demo content
@@ -167,10 +168,12 @@ install.sh           curl | sh installer for GitHub release binaries
   plus a sample in `testdata`. Unknown predicate types are sniffed like plain
   documents before falling back to key/value rows. VEX formats share the
   OpenVEX status vocabulary (CSAF `known_affected` → `affected`, ...) and
-  columns, so filters work across them. `documentView` (`v` in the referrer tree and
-  the manifest view) reads the selected layer, or the first layer that parses,
-  capped at `maxDocumentSize`. Content is untrusted: never execute or follow
-  anything in it, and keep the parsers tolerant of missing fields.
+  columns, so filters work across them. A `Document` has a main `Table` and
+  optionally `More` (a CycloneDX SBOM with vulnerabilities). `documentView`
+  (`v` in the referrer tree and the manifest view) reads the selected layer,
+  or the first layer that parses, capped at `maxDocumentSize`, and switches
+  tables with tab. Content is untrusted: never execute or follow anything in
+  it, and keep the parsers tolerant of missing fields.
 - Referrer rows of Sigstore-bundle attestations are labeled with their
   predicate type (`dev.sigstore.bundle.predicateType`), since all bundles
   share one artifact type.

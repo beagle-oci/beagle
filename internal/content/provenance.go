@@ -29,9 +29,8 @@ func (m material) commit() string {
 
 func provenanceDocument(version string, fields []Field, materials []material) *Document {
 	doc := &Document{
-		Type:    "Provenance (SLSA " + version + ")",
-		Item:    "materials",
-		Columns: []Column{{Title: "MATERIAL"}, {Title: "DIGEST", Max: 24}},
+		Type:  "Provenance (SLSA " + version + ")",
+		Table: Table{Item: "materials", Columns: []Column{{Title: "MATERIAL"}, {Title: "DIGEST", Max: 24}}},
 	}
 	for _, m := range materials {
 		uri := cmp.Or(m.URI, m.Name)
