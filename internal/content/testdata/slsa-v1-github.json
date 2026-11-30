@@ -1,0 +1,18 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "subject": [{"name": "beagle_linux_amd64.tar.gz", "digest": {"sha256": "6c3fb1a8f4b2d0e9c7a6b5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4"}},
+              {"name": "beagle_darwin_arm64.tar.gz", "digest": {"sha256": "1111111111111111111111111111111111111111111111111111111111111111"}}],
+  "predicateType": "https://slsa.dev/provenance/v1",
+  "predicate": {
+    "buildDefinition": {
+      "buildType": "https://actions.github.io/buildtypes/workflow/v1",
+      "externalParameters": {"workflow": {"ref": "refs/tags/v0.3.0", "repository": "https://github.com/beagle-oci/beagle", "path": ".github/workflows/release.yml"}},
+      "internalParameters": {"github": {"event_name": "push", "runner_environment": "github-hosted"}},
+      "resolvedDependencies": [{"uri": "git+https://github.com/beagle-oci/beagle@refs/tags/v0.3.0", "digest": {"gitCommit": "7ab9421f0e1d2c3b4a5968778695a4b3c2d1e0f9"}}]
+    },
+    "runDetails": {
+      "builder": {"id": "https://github.com/beagle-oci/beagle/.github/workflows/release.yml@refs/tags/v0.3.0"},
+      "metadata": {"invocationId": "https://github.com/beagle-oci/beagle/actions/runs/12345/attempts/1"}
+    }
+  }
+}

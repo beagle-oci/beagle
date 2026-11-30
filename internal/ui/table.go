@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -220,11 +221,56 @@ func (t *table) fitLayout(natural, minW []int, avail int) colLayout {
 		l.widths[i] = minW[i]
 		used += minW[i]
 	}
+	// Flex columns share the rest by weight, but none gets wider than its
+	// content while another one needs the space; the last one takes what
+	// is left over.
 	rest := max(avail-used, 0)
+	var open []int
 	for i, c := range t.cols {
 		if c.flex > 0 {
-			l.widths[i] = max(rest*c.flex/flexTotal, minW[i])
+			open = append(open, i)
 		}
+	}
+	for len(open) > 0 {
+		total := 0
+		for _, i := range open {
+			total += t.cols[i].flex
+		}
+		var next []int
+		for _, i := range open {
+			if natural[i] <= rest*t.cols[i].flex/total {
+				l.widths[i] = natural[i]
+				continue
+			}
+			next = append(next, i)
+		}
+		if len(next) == len(open) {
+			for _, i := range open {
+				l.widths[i] = max(rest*t.cols[i].flex/total, minW[i])
+			}
+			break
+		}
+		for _, i := range open {
+			if !slices.Contains(next, i) {
+				rest -= l.widths[i]
+			}
+		}
+		open = next
+	}
+	if len(open) == 0 && flexTotal > 0 {
+		last := -1
+		for i, c := range t.cols {
+			if c.flex > 0 {
+				last = i
+			}
+		}
+		spent := 0
+		for i, c := range t.cols {
+			if c.flex > 0 {
+				spent += l.widths[i]
+			}
+		}
+		l.widths[last] += max(avail-used-spent, 0)
 	}
 	return l
 }

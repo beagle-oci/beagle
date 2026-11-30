@@ -89,12 +89,15 @@ func (s *Sigstore) TrustedRootJSON() ([]byte, error) {
 func nowForLeaf() time.Time { return time.Now().Add(5 * time.Minute) }
 
 // statement is an in-toto v1 statement about one manifest digest.
-func statement(subject digest.Digest, predicateType string) ([]byte, error) {
+func statement(subject digest.Digest, predicateType string, predicate json.RawMessage) ([]byte, error) {
+	if predicate == nil {
+		predicate = json.RawMessage(`{}`)
+	}
 	return json.Marshal(map[string]any{
 		"_type":         "https://in-toto.io/Statement/v1",
 		"subject":       []map[string]any{{"digest": map[string]string{subject.Algorithm().String(): subject.Encoded()}}},
 		"predicateType": predicateType,
-		"predicate":     map[string]any{},
+		"predicate":     predicate,
 	})
 }
 
@@ -104,9 +107,16 @@ func (s *Sigstore) SignImage(subject digest.Digest, identity, issuer string) ([]
 	return s.Attest(subject, PredicateCosignSign, identity, issuer)
 }
 
-// Attest returns a v0.3 bundle with a DSSE statement about subject.
+// Attest returns a v0.3 bundle with a DSSE statement about subject and an
+// empty predicate.
 func (s *Sigstore) Attest(subject digest.Digest, predicateType, identity, issuer string) ([]byte, error) {
-	body, err := statement(subject, predicateType)
+	return s.AttestPredicate(subject, predicateType, nil, identity, issuer)
+}
+
+// AttestPredicate returns a v0.3 bundle with a DSSE statement about subject
+// that carries predicate, like cosign attest --predicate.
+func (s *Sigstore) AttestPredicate(subject digest.Digest, predicateType string, predicate json.RawMessage, identity, issuer string) ([]byte, error) {
+	body, err := statement(subject, predicateType, predicate)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +237,7 @@ func pae(payloadType string, payload []byte) []byte {
 // withTlog it is logged in this instance's Rekor; without, it is what
 // cosign --tlog-upload=false produces.
 func (s *Sigstore) SignImageWithKey(k *KeyPair, subject digest.Digest, withTlog bool) ([]byte, error) {
-	body, err := statement(subject, PredicateCosignSign)
+	body, err := statement(subject, PredicateCosignSign, nil)
 	if err != nil {
 		return nil, err
 	}

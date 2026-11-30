@@ -1,0 +1,18 @@
+{
+  "_type": "https://in-toto.io/Statement/v0.1",
+  "predicateType": "https://slsa.dev/provenance/v0.2",
+  "subject": [{"name": "pkg:docker/example/app@1.0.0?platform=linux%2Famd64", "digest": {"sha256": "2222222222222222222222222222222222222222222222222222222222222222"}}],
+  "predicate": {
+    "builder": {"id": "https://github.com/example/app/actions/runs/999"},
+    "buildType": "https://mobyproject.org/buildkit@v1",
+    "materials": [
+      {"uri": "pkg:docker/golang@1.27-alpine?platform=linux%2Famd64", "digest": {"sha256": "3333333333333333333333333333333333333333333333333333333333333333"}},
+      {"uri": "https://github.com/example/app.git#main", "digest": {"sha1": "abcdef0123456789abcdef0123456789abcdef01"}}
+    ],
+    "invocation": {
+      "configSource": {"uri": "https://github.com/example/app.git#main", "digest": {"sha1": "abcdef0123456789abcdef0123456789abcdef01"}, "entryPoint": "Dockerfile"},
+      "environment": {"platform": "linux/amd64"}
+    },
+    "metadata": {"buildInvocationID": "x1y2z3", "buildStartedOn": "2026-11-22T09:00:00Z", "buildFinishedOn": "2026-11-22T09:03:20Z"}
+  }
+}

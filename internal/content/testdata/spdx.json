@@ -1,0 +1,36 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "alpine:3.20",
+  "documentNamespace": "https://anchore.com/syft/image/alpine-3.20-1",
+  "creationInfo": {
+    "licenseListVersion": "3.25",
+    "creators": ["Organization: Anchore, Inc", "Tool: syft-1.14.0"],
+    "created": "2026-11-20T10:15:00Z"
+  },
+  "packages": [
+    {
+      "name": "musl", "SPDXID": "SPDXRef-Package-apk-musl", "versionInfo": "1.2.5-r0",
+      "licenseConcluded": "NOASSERTION", "licenseDeclared": "MIT",
+      "externalRefs": [
+        {"referenceCategory": "SECURITY", "referenceType": "cpe23Type", "referenceLocator": "cpe:2.3:a:musl:musl:1.2.5-r0:*:*:*:*:*:*:*"},
+        {"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:apk/alpine/musl@1.2.5-r0?arch=x86_64"}
+      ]
+    },
+    {
+      "name": "busybox", "SPDXID": "SPDXRef-Package-apk-busybox", "versionInfo": "1.36.1-r29",
+      "licenseConcluded": "NOASSERTION", "licenseDeclared": "GPL-2.0-only",
+      "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:apk/alpine/busybox@1.36.1-r29?arch=x86_64"}]
+    },
+    {
+      "name": "libcrypto3", "SPDXID": "SPDXRef-Package-apk-libcrypto3", "versionInfo": "3.3.2-r0",
+      "licenseConcluded": "Apache-2.0", "licenseDeclared": "NOASSERTION",
+      "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:apk/alpine/libcrypto3@3.3.2-r0"}]
+    },
+    {
+      "name": "alpine", "SPDXID": "SPDXRef-DocumentRoot-Image-alpine", "versionInfo": "sha256:beefdbd8a1da",
+      "licenseConcluded": "NOASSERTION", "licenseDeclared": "NOASSERTION", "primaryPackagePurpose": "CONTAINER"
+    }
+  ]
+}

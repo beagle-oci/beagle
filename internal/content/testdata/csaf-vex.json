@@ -1,0 +1,91 @@
+{
+  "document": {
+    "category": "csaf_vex",
+    "csaf_version": "2.0",
+    "lang": "en",
+    "publisher": {"category": "vendor", "name": "ACME PSIRT", "namespace": "https://psirt.acme.example"},
+    "title": "VEX for acme/app 2.4",
+    "tracking": {
+      "id": "ACME-VEX-2026-0042",
+      "version": "3",
+      "status": "final",
+      "initial_release_date": "2026-11-02T08:00:00.000Z",
+      "current_release_date": "2026-11-20T10:00:00.000Z",
+      "generator": {"date": "2026-11-20T10:00:00.000Z", "engine": {"name": "Secvisogram", "version": "2.5.3"}},
+      "revision_history": [
+        {"date": "2026-11-02T08:00:00.000Z", "number": "1", "summary": "Initial version."},
+        {"date": "2026-11-12T09:30:00.000Z", "number": "2", "summary": "Added CVE-2024-45337."},
+        {"date": "2026-11-20T10:00:00.000Z", "number": "3", "summary": "acme/app 2.4.1 fixes CVE-2025-26519."}
+      ]
+    }
+  },
+  "product_tree": {
+    "branches": [
+      {"category": "vendor", "name": "ACME", "branches": [
+        {"category": "product_name", "name": "acme/app", "branches": [
+          {"category": "product_version", "name": "2.4.0", "product": {"name": "acme/app 2.4.0", "product_id": "app-2.4.0",
+            "product_identification_helper": {"purl": "pkg:oci/app@sha256%3A6f1c0a7d9e2b4c8a1f3e5d7b9c0a2e4f6b8d0c1e3a5f7b9d2c4e6a8f0b1d3c5e?repository_url=registry.acme.example/acme/app"}}},
+          {"category": "product_version", "name": "2.4.1", "product": {"name": "acme/app 2.4.1", "product_id": "app-2.4.1"}}
+        ]},
+        {"category": "product_name", "name": "openssl", "branches": [
+          {"category": "product_version", "name": "3.3.1-r0", "product": {"name": "openssl 3.3.1-r0", "product_id": "openssl-3.3.1-r0",
+            "product_identification_helper": {"purl": "pkg:apk/alpine/openssl@3.3.1-r0"}}}
+        ]},
+        {"category": "product_name", "name": "musl", "branches": [
+          {"category": "product_version", "name": "1.2.5-r0", "product": {"name": "musl 1.2.5-r0", "product_id": "musl-1.2.5-r0"}},
+          {"category": "product_version", "name": "1.2.5-r9", "product": {"name": "musl 1.2.5-r9", "product_id": "musl-1.2.5-r9"}}
+        ]}
+      ]}
+    ],
+    "relationships": [
+      {"category": "default_component_of", "product_reference": "openssl-3.3.1-r0", "relates_to_product_reference": "app-2.4.0",
+       "full_product_name": {"name": "acme/app 2.4.0 with openssl 3.3.1-r0", "product_id": "app-2.4.0:openssl"}},
+      {"category": "default_component_of", "product_reference": "musl-1.2.5-r0", "relates_to_product_reference": "app-2.4.0",
+       "full_product_name": {"name": "acme/app 2.4.0 with musl 1.2.5-r0", "product_id": "app-2.4.0:musl"}},
+      {"category": "default_component_of", "product_reference": "musl-1.2.5-r9", "relates_to_product_reference": "app-2.4.1",
+       "full_product_name": {"name": "acme/app 2.4.1 with musl 1.2.5-r9", "product_id": "app-2.4.1:musl"}}
+    ],
+    "product_groups": [
+      {"group_id": "app-2.4", "product_ids": ["app-2.4.0", "app-2.4.1"], "summary": "All 2.4 releases."}
+    ]
+  },
+  "vulnerabilities": [
+    {
+      "cve": "CVE-2024-6119",
+      "title": "openssl: Possible denial of service in X.509 name checks",
+      "product_status": {"known_not_affected": ["app-2.4.0:openssl", "app-2.4.1"]},
+      "flags": [
+        {"label": "vulnerable_code_not_in_execute_path", "product_ids": ["app-2.4.0:openssl"]},
+        {"label": "component_not_present", "product_ids": ["app-2.4.1"]}
+      ]
+    },
+    {
+      "cve": "CVE-2025-26519",
+      "title": "musl: iconv out-of-bounds write",
+      "product_status": {"known_affected": ["app-2.4.0:musl"], "fixed": ["app-2.4.1:musl"]},
+      "remediations": [
+        {"category": "vendor_fix", "details": "Update to\n  acme/app 2.4.1.", "product_ids": ["app-2.4.0:musl"]},
+        {"category": "vendor_fix", "details": "Fixed in acme/app 2.4.1, which ships musl 1.2.5-r9.", "url": "https://psirt.acme.example/advisories/ACME-2026-0042", "product_ids": ["app-2.4.1:musl"]}
+      ],
+      "scores": [{"products": ["app-2.4.0:musl"], "cvss_v3": {"version": "3.1", "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "baseScore": 9.8, "baseSeverity": "CRITICAL"}}]
+    },
+    {
+      "cve": "CVE-2024-45337",
+      "title": "golang.org/x/crypto/ssh: Misuse of ServerConfig.PublicKeyCallback",
+      "product_status": {"under_investigation": ["app-2.4.0", "app-2.4.1"]}
+    },
+    {
+      "ids": [{"system_name": "ACME PSIRT", "text": "ACME-2026-0007"}],
+      "title": "Debug endpoint enabled",
+      "product_status": {"known_not_affected": ["app-2.4.0", "app-2.4.1"]},
+      "threats": [
+        {"category": "exploit_status", "details": "No known exploit.", "group_ids": ["app-2.4"]},
+        {"category": "impact", "details": "The endpoint is disabled in container builds.", "group_ids": ["app-2.4"]}
+      ]
+    },
+    {
+      "title": "Weak default\n TLS ciphers",
+      "product_status": {"first_affected": ["app-2.3.0", "app-2.4.0"], "recommended": ["app-2.4.1"]}
+    }
+  ]
+}

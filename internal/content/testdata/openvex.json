@@ -1,0 +1,14 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://example.com/vex/app-1.0.0",
+  "author": "Security Team <security@example.com>",
+  "timestamp": "2026-11-24T12:00:00Z",
+  "version": 1,
+  "statements": [
+    {"vulnerability": {"name": "CVE-2024-6119"}, "products": [{"@id": "pkg:oci/app@sha256%3Aabc"}, {"@id": "pkg:oci/app@sha256%3Adef"}],
+     "status": "not_affected", "justification": "vulnerable_code_not_in_execute_path"},
+    {"vulnerability": {"name": "CVE-2026-0001"}, "products": [{"@id": "pkg:oci/app@sha256%3Aabc"}], "status": "affected",
+     "action_statement": "Update musl"},
+    {"vulnerability": {"name": "CVE-2026-0002"}, "status": "under_investigation"}
+  ]
+}

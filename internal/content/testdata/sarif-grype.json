@@ -1,0 +1,14 @@
+{
+  "version": "2.1.0",
+  "runs": [{
+    "tool": {"driver": {"name": "Grype", "version": "0.82.0", "rules": [
+      {"id": "CVE-2024-45490-expat", "shortDescription": {"text": "CVE-2024-45490 medium vulnerability for expat package"},
+       "properties": {"security-severity": 5.5}},
+      {"id": "GHSA-xxxx", "shortDescription": {"text": "no score"}, "defaultConfiguration": {"level": "warning"}}
+    ]}},
+    "results": [
+      {"ruleId": "CVE-2024-45490-expat", "message": {"text": "A medium vulnerability in apk package: expat, version 2.6.2-r0 was found at: /lib/apk/db/installed"}},
+      {"ruleId": "GHSA-xxxx", "message": {"text": "something"}}
+    ]
+  }]
+}

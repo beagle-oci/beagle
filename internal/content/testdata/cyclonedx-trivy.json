@@ -1,0 +1,64 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:5a9a2f0e-3a62-4d9e-9c1a-3f8b1d2e4c55",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-11-27T07:30:00+00:00",
+    "tools": {"components": [{"type": "application", "group": "aquasecurity", "name": "trivy", "version": "0.58.1"}]},
+    "component": {"bom-ref": "pkg:oci/app@sha256%3A1f0e", "type": "container", "name": "ghcr.io/example/app:2.4.0"}
+  },
+  "components": [
+    {"bom-ref": "pkg:apk/alpine/libssl3@3.3.1-r0?arch=x86_64&distro=3.20.3", "type": "library", "name": "libssl3",
+     "version": "3.3.1-r0", "purl": "pkg:apk/alpine/libssl3@3.3.1-r0?arch=x86_64&distro=3.20.3",
+     "licenses": [{"license": {"id": "Apache-2.0"}}]},
+    {"bom-ref": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.9.1", "type": "library",
+     "group": "com.fasterxml.jackson.core", "name": "jackson-databind", "version": "2.9.1",
+     "purl": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.9.1"},
+    {"bom-ref": "pkg:gem/activesupport@6.0.2.1", "type": "library", "name": "activesupport", "version": "6.0.2.1",
+     "purl": "pkg:gem/activesupport@6.0.2.1"},
+    {"bom-ref": "pkg:gem/activerecord@6.0.2.1", "type": "library", "name": "activerecord", "version": "6.0.2.1",
+     "purl": "pkg:gem/activerecord@6.0.2.1"}
+  ],
+  "vulnerabilities": [
+    {
+      "id": "CVE-2024-6119",
+      "source": {"name": "alpine", "url": "https://secdb.alpinelinux.org/"},
+      "ratings": [{"source": {"name": "nvd"}, "score": 7.5, "severity": "high", "method": "CVSSv31",
+                   "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"}],
+      "cwes": [843],
+      "description": "Applications performing certificate name checks\n(e.g., TLS clients checking server certificates) may attempt to read an invalid memory address.",
+      "recommendation": "Upgrade libssl3 to version 3.3.2-r0",
+      "advisories": [{"url": "https://avd.aquasec.com/nvd/cve-2024-6119"}],
+      "published": "2024-09-03T16:15:07+00:00",
+      "affects": [{"ref": "pkg:apk/alpine/libssl3@3.3.1-r0?arch=x86_64&distro=3.20.3",
+                   "versions": [{"version": "3.3.1-r0", "status": "affected"}]}]
+    },
+    {
+      "id": "CVE-2020-9548",
+      "ratings": [{"source": {"name": "ghsa"}, "severity": "critical"},
+                  {"source": {"name": "nvd"}, "score": 6.8, "severity": "medium", "method": "CVSSv2"}],
+      "description": "FasterXML jackson-databind 2.x before 2.9.10.4 mishandles the interaction between serialization gadgets and typing.",
+      "recommendation": "Upgrade com.fasterxml.jackson.core:jackson-databind to version 2.9.10.4",
+      "affects": [{"ref": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.9.1",
+                   "versions": [{"version": "2.9.1", "status": "affected"}]}]
+    },
+    {
+      "id": "CVE-2020-8165",
+      "ratings": [{"source": {"name": "ruby-advisory-db"}, "severity": "high"}],
+      "description": "A deserialization of untrusted data vulnerability exists in rails < 5.2.4.3, rails < 6.0.3.1.",
+      "recommendation": "Upgrade activerecord to version 6.0.3.1; Upgrade activesupport to version 6.0.3.1, 5.2.4.3",
+      "affects": [
+        {"ref": "pkg:gem/activesupport@6.0.2.1", "versions": [{"version": "6.0.2.1", "status": "affected"}]},
+        {"ref": "pkg:gem/activerecord@6.0.2.1", "versions": [{"version": "6.0.2.1", "status": "affected"}]}
+      ]
+    },
+    {
+      "id": "CVE-2025-0001",
+      "ratings": [{"source": {"name": "vendor"}, "severity": "unknown"}],
+      "affects": [{"ref": "pkg:golang/stdlib@1.22.0", "versions": [{"version": "1.22.0", "status": "affected"}]}]
+    },
+    {"id": "CVE-2025-0002", "ratings": [{"severity": "info"}]}
+  ]
+}

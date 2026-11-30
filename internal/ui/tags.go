@@ -691,7 +691,11 @@ func manifestInfo(m *oci.Manifest) string {
 		}
 		s := strings.Join(platforms, ", ")
 		if attestations > 0 {
-			s += fmt.Sprintf(" (+%d attestation manifests)", attestations)
+			s += fmt.Sprintf(" (+%d attestation manifest", attestations)
+			if attestations > 1 {
+				s += "s"
+			}
+			s += ")"
 		}
 		if s == "" {
 			s = fmt.Sprintf("%d manifests", len(m.Manifests))

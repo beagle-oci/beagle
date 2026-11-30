@@ -11,6 +11,11 @@
 // docs:latest is validly signed by someone other than release@beagle.example,
 // which make run-demo expects: it shows up as untrusted.
 //
+// The SBOMs, provenance, scan reports and VEX documents (documents.go) are
+// shaped like the output of syft, BuildKit, GitHub Actions, Trivy and vexctl,
+// for the content viewer. v1.1.0-rc.1 carries them the way docker buildx
+// does, in an attestation manifest inside the index.
+//
 // Usage:
 //
 //	go run ./hack/seed localhost:5050
@@ -31,6 +36,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/registry/remote"
@@ -76,15 +82,18 @@ func main() {
 	log.Printf("wrote the demo trusted root to %s and the demo key to %s, try: make run-demo", *trustedRoot, *publicKey)
 }
 
-// Identities of the demo signatures.
+// Identities of the demo signatures and builds.
 const (
 	demoSigner             = "release@beagle.example"
 	demoIssuer             = "https://accounts.beagle.example"
 	demoWorkflow           = "https://github.com/beagle-oci/demo/.github/workflows/release.yml@refs/tags/v1.0.0"
-	githubIssuer           = "https://token.actions.githubusercontent.com"
 	bundleType             = "application/vnd.dev.sigstore.bundle.v0.3+json"
 	predicateCosignSign    = "https://sigstore.dev/cosign/sign/v1"
 	predicateSLSA          = "https://slsa.dev/provenance/v1"
+	predicateSLSAv02       = "https://slsa.dev/provenance/v0.2"
+	predicateSPDX          = "https://spdx.dev/Document"
+	predicateCycloneDX     = "https://cyclonedx.org/bom"
+	predicateVuln          = "https://cosign.sigstore.dev/attestation/vuln/v1"
 	mediaTypeSimpleSigning = "application/vnd.dev.cosign.simplesigning.v1+json"
 )
 
@@ -171,6 +180,24 @@ func (s *seeder) run(ctx context.Context) error {
 	}
 	log.Printf("pushed %s/%s/app:v1.0.0 (%s)", s.host, s.prefix, index.Digest)
 
+	// docker buildx build --sbom --provenance keeps the attestations in the
+	// index itself, in an attestation manifest next to the image.
+	rc, err := pushImage(ctx, app, "amd64", "v1.1.0-rc.1")
+	if err != nil {
+		return err
+	}
+	rcAttestations, err := pushAttestationManifest(ctx, app, rc, "v1.1.0-rc.1")
+	if err != nil {
+		return err
+	}
+	rcIndex, err := pushIndex(ctx, app, rc, rcAttestations)
+	if err != nil {
+		return err
+	}
+	if err := app.Tag(ctx, rcIndex, "v1.1.0-rc.1"); err != nil {
+		return err
+	}
+
 	sigBundle, err := s.sigstore.SignImage(index.Digest, demoSigner, demoIssuer)
 	if err != nil {
 		return err
@@ -190,11 +217,19 @@ func (s *seeder) run(ctx context.Context) error {
 	if _, err := attach(ctx, app, sbom, bundleType, bundleAnnotations(predicateCosignSign), bundleType, string(sbomBundle)); err != nil {
 		return err
 	}
-	provenance, err := s.sigstore.Attest(index.Digest, predicateSLSA, demoWorkflow, githubIssuer)
+	provenance, err := s.sigstore.AttestPredicate(index.Digest, predicateSLSA, provenancePredicate(), demoSigner, demoIssuer)
 	if err != nil {
 		return err
 	}
 	if _, err := attach(ctx, app, index, bundleType, bundleAnnotations(predicateSLSA), bundleType, string(provenance)); err != nil {
+		return err
+	}
+	// cosign attest --type cyclonedx: an SBOM as a signed attestation.
+	cdx, err := s.sigstore.AttestPredicate(index.Digest, predicateCycloneDX, cyclonedxDocument(), demoSigner, demoIssuer)
+	if err != nil {
+		return err
+	}
+	if _, err := attach(ctx, app, index, bundleType, bundleAnnotations(predicateCycloneDX), bundleType, string(cdx)); err != nil {
 		return err
 	}
 	// A signature from a Sigstore instance nobody trusts: invalid.
@@ -209,16 +244,36 @@ func (s *seeder) run(ctx context.Context) error {
 	if _, err := attach(ctx, app, old, bundleType, bundleAnnotations(predicateCosignSign), bundleType, string(forged)); err != nil {
 		return err
 	}
-	if _, err := attach(ctx, app, index, "application/vnd.openvex+json", nil, "application/vnd.openvex+json",
-		`{"@context":"https://openvex.dev/ns/v0.2.0","statements":[]}`); err != nil {
+	// cosign attest --type vuln: a Trivy scan of the old release.
+	vuln, err := s.sigstore.AttestPredicate(old.Digest, predicateVuln, vulnPredicate(), demoSigner, demoIssuer)
+	if err != nil {
+		return err
+	}
+	if _, err := attach(ctx, app, old, bundleType, bundleAnnotations(predicateVuln), bundleType, string(vuln)); err != nil {
+		return err
+	}
+	// The vendor's answer to that scan: a CSAF VEX document.
+	if _, err := attach(ctx, app, old, "application/csaf+json", nil, "application/json",
+		csafVEX(app.Reference.Registry+"/"+app.Reference.Repository, old.Digest)); err != nil {
+		return err
+	}
+	if _, err := attach(ctx, app, index, "application/vnd.openvex+json", nil, "application/vnd.openvex+json", openvexDocument()); err != nil {
 		return err
 	}
 	if _, err := attach(ctx, app, amd64, "application/vnd.cncf.notary.signature",
 		map[string]string{"io.cncf.notary.x509chain.thumbprint#S256": `["b7e1a5..."]`}, "application/jose+json", `{"payload":"eyJ0YXJnZXRBcnRpZmFjdCI6e319"}`); err != nil {
 		return err
 	}
-	if _, err := attach(ctx, app, arm64, "application/sarif+json", nil, "application/sarif+json",
-		`{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"trivy"}},"results":[]}]}`); err != nil {
+	if _, err := attach(ctx, app, arm64, "application/sarif+json", nil, "application/sarif+json", sarifReport()); err != nil {
+		return err
+	}
+	// cosign attest --type cyclonedx with a CycloneDX VEX: the answer to
+	// the SARIF report.
+	cdxVEX, err := s.sigstore.AttestPredicate(arm64.Digest, predicateCycloneDX, cyclonedxVEX(), demoSigner, demoIssuer)
+	if err != nil {
+		return err
+	}
+	if _, err := attach(ctx, app, arm64, bundleType, bundleAnnotations(predicateCycloneDX), bundleType, string(cdxVEX)); err != nil {
 		return err
 	}
 	log.Printf("attached signature %s, SBOM %s and more", sig.Digest, sbom.Digest)
@@ -233,7 +288,7 @@ func (s *seeder) run(ctx context.Context) error {
 		return err
 	}
 	if err := pushLegacyCosign(ctx, app, digestTag+".att", "application/vnd.dsse.envelope.v1+json",
-		`{"payloadType":"application/vnd.in-toto+json","payload":"e30=","signatures":[]}`, nil); err != nil {
+		legacyAttestation(app.Reference.Registry+"/"+app.Reference.Repository, index.Digest), nil); err != nil {
 		return err
 	}
 	log.Printf("pushed cosign legacy tags %s.sig and .att", digestTag)
@@ -356,6 +411,51 @@ func pushIndex(ctx context.Context, r *remote.Repository, manifests ...ocispec.D
 	return oras.PushBytes(ctx, r, ocispec.MediaTypeImageIndex, data)
 }
 
+// pushAttestationManifest pushes what BuildKit adds to an index for image:
+// an SPDX SBOM and SLSA v0.2 provenance as in-toto statement layers.
+func pushAttestationManifest(ctx context.Context, r *remote.Repository, image ocispec.Descriptor, version string) (ocispec.Descriptor, error) {
+	name := r.Reference.Registry + "/" + r.Reference.Repository
+	statements := []struct {
+		predicateType string
+		predicate     json.RawMessage
+	}{
+		{predicateSPDX, json.RawMessage(spdxDocument())},
+		{predicateSLSAv02, buildkitProvenance(version)},
+	}
+	var layers []ocispec.Descriptor
+	var diffIDs []digest.Digest
+	for _, st := range statements {
+		l, err := pushBlob(ctx, r, "application/vnd.in-toto+json", statement(name, image.Digest, st.predicateType, st.predicate), "")
+		if err != nil {
+			return l, err
+		}
+		l.Annotations = map[string]string{"in-toto.io/predicate-type": st.predicateType}
+		layers = append(layers, l)
+		diffIDs = append(diffIDs, l.Digest)
+	}
+	cfg, err := json.Marshal(ocispec.Image{
+		Platform: ocispec.Platform{OS: "unknown", Architecture: "unknown"},
+		RootFS:   ocispec.RootFS{Type: "layers", DiffIDs: diffIDs},
+	})
+	if err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	config, err := pushBlob(ctx, r, ocispec.MediaTypeImageConfig, cfg, "")
+	if err != nil {
+		return config, err
+	}
+	d, err := oras.PackManifest(ctx, r, oras.PackManifestVersion1_1, "", oras.PackManifestOptions{ConfigDescriptor: &config, Layers: layers})
+	if err != nil {
+		return d, err
+	}
+	d.Platform = &ocispec.Platform{OS: "unknown", Architecture: "unknown"}
+	d.Annotations = map[string]string{
+		"vnd.docker.reference.type":   "attestation-manifest",
+		"vnd.docker.reference.digest": image.Digest.String(),
+	}
+	return d, nil
+}
+
 // attach pushes an OCI 1.1 artifact that refers to subject. oras-go
 // maintains the referrers tag schema if the registry lacks the referrers API.
 func attach(ctx context.Context, r *remote.Repository, subject ocispec.Descriptor, artifactType string, annotations map[string]string, layerType, content string) (ocispec.Descriptor, error) {
@@ -409,21 +509,4 @@ func pushChart(ctx context.Context, r *remote.Repository, version string) (ocisp
 		return ocispec.Descriptor{}, err
 	}
 	return d, r.Tag(ctx, d, version)
-}
-
-func spdxDocument() string {
-	doc := map[string]any{
-		"spdxVersion":       "SPDX-2.3",
-		"dataLicense":       "CC0-1.0",
-		"SPDXID":            "SPDXRef-DOCUMENT",
-		"name":              "demo/app",
-		"documentNamespace": "https://example.com/spdx/demo-app",
-		"creationInfo":      map[string]any{"created": time.Now().UTC().Format(time.RFC3339), "creators": []string{"Tool: seed"}},
-		"packages": []map[string]any{
-			{"name": "busybox", "SPDXID": "SPDXRef-busybox", "versionInfo": "1.36.1", "downloadLocation": "NOASSERTION"},
-			{"name": "musl", "SPDXID": "SPDXRef-musl", "versionInfo": "1.2.5", "downloadLocation": "NOASSERTION"},
-		},
-	}
-	data, _ := json.Marshal(doc)
-	return string(data)
 }

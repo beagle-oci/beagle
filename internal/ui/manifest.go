@@ -72,6 +72,9 @@ func (v *manifestView) count() int      { return v.list.count() }
 
 func (v *manifestView) hints() []hint {
 	h := []hint{{"enter", "open"}, hintOf(keys.Referrers), hintOf(keys.Raw), hintOf(keys.Copy)}
+	if hasContent(v.kind) {
+		h = append(h, hintOf(keys.View))
+	}
 	if v.manifest != nil && v.manifest.Subject != nil {
 		h = append(h, hintOf(keys.Subject))
 	}
@@ -170,6 +173,13 @@ func (v *manifestView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 		return push(newReferrersView(v.repo, v.reference, v.desc))
 	case key.Matches(msg, keys.Raw):
 		return push(newRawManifestView(v.repo, v.reference, v.desc))
+	case key.Matches(msg, keys.View):
+		// The selected layer, or the first readable one.
+		if sel, ok := v.list.selected(); ok && strings.HasPrefix(sel.role, "layer") {
+			d := sel.desc
+			return push(newDocumentView(v.repo, v.manifest.Descriptor, &d))
+		}
+		return push(newDocumentView(v.repo, v.manifest.Descriptor, nil))
 	case key.Matches(msg, keys.Subject):
 		if s := v.manifest.Subject; s != nil {
 			d := *s
@@ -251,6 +261,11 @@ func (v *manifestView) summary() string {
 		fields = append(fields, field{label: label, value: k + "=" + m.Annotations[k]})
 	}
 
+	return renderSummary(fields, v.width)
+}
+
+// renderSummary renders labeled lines, each cut to width.
+func renderSummary(fields []summaryField, width int) string {
 	lines := make([]string, 0, len(fields))
 	for _, f := range fields {
 		label := f.label
@@ -262,8 +277,8 @@ func (v *manifestView) summary() string {
 			style = *f.style
 		}
 		line := " " + styleLabel.Render(fmt.Sprintf("%-15s", label)) + style.Render(f.value)
-		if v.width > 0 {
-			line = ansi.Truncate(line, v.width, "…")
+		if width > 0 {
+			line = ansi.Truncate(line, width, "…")
 		}
 		lines = append(lines, line)
 	}

@@ -1,0 +1,5 @@
+{
+  "@context": "https://openvex.dev/ns",
+  "author": "old tool",
+  "statements": [{"vulnerability": "CVE-2023-1234", "products": ["pkg:oci/app@sha256%3Aabc"], "status": "fixed", "impact_statement": "patched"}]
+}

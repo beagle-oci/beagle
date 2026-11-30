@@ -1,0 +1,22 @@
+{
+  "version": "2.1.0",
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+  "runs": [{
+    "tool": {"driver": {"fullName": "Trivy Vulnerability Scanner", "name": "Trivy", "version": "0.56.1", "rules": [
+      {"id": "CVE-2024-6119", "shortDescription": {"text": "openssl: Possible denial of service in X.509 name checks"},
+       "defaultConfiguration": {"level": "warning"}, "properties": {"security-severity": "7.5", "tags": ["vulnerability", "security", "HIGH"]}},
+      {"id": "CVE-2024-9143", "shortDescription": {"text": "openssl: Low-level invalid GF(2^m) parameters"},
+       "defaultConfiguration": {"level": "note"}, "properties": {"security-severity": "4.3", "tags": ["vulnerability", "security", "LOW"]}},
+      {"id": "CVE-2026-0001", "shortDescription": {"text": "musl: something critical"},
+       "properties": {"security-severity": "9.8", "tags": ["vulnerability", "security", "CRITICAL"]}}
+    ]}},
+    "results": [
+      {"ruleId": "CVE-2024-9143", "ruleIndex": 1, "level": "note",
+       "message": {"text": "Package: libcrypto3\nInstalled Version: 3.3.2-r0\nVulnerability CVE-2024-9143\nSeverity: LOW\nFixed Version: 3.3.2-r1\nLink: [CVE-2024-9143](https://avd.aquasec.com/nvd/cve-2024-9143)"}},
+      {"ruleId": "CVE-2024-6119", "ruleIndex": 0, "level": "error",
+       "message": {"text": "Package: libssl3\nInstalled Version: 3.3.1-r0\nVulnerability CVE-2024-6119\nSeverity: HIGH\nFixed Version: 3.3.2-r0\nLink: [CVE-2024-6119](https://avd.aquasec.com/nvd/cve-2024-6119)"}},
+      {"ruleIndex": 2, "level": "error",
+       "message": {"text": "Package: musl\nInstalled Version: 1.2.5-r0\nVulnerability CVE-2026-0001\nSeverity: CRITICAL\nFixed Version: \nLink: x"}}
+    ]
+  }]
+}

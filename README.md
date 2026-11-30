@@ -46,6 +46,8 @@ legacy cosign tags.
 - Verifies cosign signatures (keyless or with your public keys, Sigstore bundles and
   legacy `.sig` tags) with [sigstore-go](https://github.com/sigstore/sigstore-go) and
   shows who signed and when
+- Content viewer: SBOM packages and licenses, SLSA build provenance, vulnerability
+  findings and VEX statements as filterable tables, also inside signed attestations
 - Push and pull times (**PUSHED**, **PULLED**) where the registry offers them: Harbor and
   Docker Hub; Harbor additionally shows the vulnerability scan summary (**VULNS**)
 - Details are loaded only for the tags you look at, so large repositories stay fast
@@ -199,6 +201,35 @@ Sigstore instance or offline use pass its `trusted_root.json` with
 because fetching signature manifests counts against the pull rate limit;
 opening a manifest verifies its signatures.
 
+### Content viewer
+
+Press `v` on an SBOM, attestation, vulnerability report or VEX document (in
+the referrer tree, or in the manifest view of such an artifact) to see it as a
+table with a summary on top. `/` filters the rows, `c` copies the package URL,
+vulnerability ID or material of the selected row, and `y` shows the raw JSON.
+
+| Content | Formats | Shows |
+| ------- | ------- | ----- |
+| SBOM | SPDX 2.x JSON, CycloneDX JSON 1.2 to 1.7 | Packages with version, type, license and purl; license summary |
+| Provenance | SLSA v0.2 (BuildKit, cosign), SLSA v1 (GitHub, BuildKit) | Builder, source, commit, workflow, build times; materials |
+| Vulnerability report | SARIF 2.1.0 (Trivy, Grype), Trivy JSON, cosign `vuln` attestations, CycloneDX vulnerabilities | Findings by severity with package, installed and fixed version |
+| VEX | OpenVEX 0.0.1 and 0.2.0, CSAF 2.0 (VEX and security advisories), CycloneDX VEX (1.4 to 1.7) | Statements with status, justification or action, and products |
+
+A CycloneDX SBOM that also lists vulnerabilities, as `trivy image --format
+cyclonedx` writes it, has two tables: `tab` switches between the packages and
+the findings (or VEX statements, if the vulnerabilities carry an analysis).
+All VEX formats use the OpenVEX statuses (`affected`, `not_affected`, `fixed`,
+`under_investigation`), so one filter finds a status in each of them.
+
+beagle unwraps what usually sits around these documents: Sigstore bundles and
+DSSE envelopes (`cosign attest`, legacy `.att` tags) and in-toto statements.
+BuildKit keeps its attestations (`docker buildx build --sbom --provenance`) in
+an attestation manifest inside the image index: open it and press `v` on a
+layer. beagle recognizes documents by their content, not by media or
+predicate types, so CSAF, which has neither, is found in any artifact or
+custom attestation. Other in-toto predicates are shown as a list of keys and
+values. beagle reads documents up to 64 MiB.
+
 ### Harbor
 
 beagle detects Harbor automatically and starts in a project list instead of
@@ -215,6 +246,8 @@ users, so the header may show "version hidden".
 | `enter`          | Open the selected item                              |
 | `r`              | Referrer tree of the selected tag / manifest        |
 | `y`              | Raw manifest JSON                                   |
+| `v`              | View an SBOM, provenance, scan report or VEX        |
+| `tab`            | Next table of a document (packages, findings)       |
 | `s`              | Go to the subject of a referrer                     |
 | `c`              | Copy the reference to the clipboard (OSC 52)        |
 | `a`              | Show/hide `sha256-*` tags in the tag list           |
@@ -245,7 +278,7 @@ users, so the header may show "version hidden".
 
 ```sh
 make registry      # terminal 1: in-memory registry with referrers API on :5050
-make seed          # terminal 2: push demo images, signatures, SBOMs, charts
+make seed          # terminal 2: push demo images, signatures, SBOMs, reports, charts
 make run-demo      # open demo/app on localhost:5050, trusting the demo signatures
 make run           # start beagle against localhost:5050 (public-good trust root)
 
@@ -263,6 +296,14 @@ with a key; `make seed` writes its public key to `bin/demo-cosign.pub`.
 `make run-demo` expects `release@beagle.example` as signer, so
 `demo/docs:latest`, signed by someone else, shows up as untrusted.
 
+For the content viewer, `demo/app:v1.0.0` carries an SPDX SBOM, a signed SLSA
+v1 attestation, a signed CycloneDX SBOM with vulnerabilities, an OpenVEX
+document and a legacy `.att` tag with SLSA v0.2 provenance; its arm64 image
+has a SARIF scan report and a signed CycloneDX VEX that answers it. `v0.9.0` has a
+signed cosign `vuln` attestation and a CSAF VEX document that answers it, and
+`v1.1.0-rc.1` is built like
+`docker buildx build --sbom --provenance`, with a BuildKit attestation manifest.
+
 The dev registries use ports 5050/5051 because macOS' AirPlay Receiver
 occupies port 5000 and answers every request with `403 Forbidden`.
 
@@ -277,8 +318,10 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
 1. Signature verification: cosign (keyless, `--key`, expected signer) is done;
    next are Notation (trust policy and store) and expected signers per
    repository (with the config file, item 3)
-2. SBOM viewer (packages, licenses), attestation viewer (SLSA provenance) and a
-   vulnerability report summary
+2. SBOM, attestation and vulnerability report viewer (`v`): done for SPDX,
+   CycloneDX (SBOM, vulnerabilities and VEX), SLSA provenance, SARIF, Trivy
+   JSON, OpenVEX and CSAF; next is applying VEX statements to the findings of
+   a scan report
 3. Config file with registry contexts like kubeconfig (`:ctx`), per-registry
    settings, skins and aliases
 4. Compare two tags (layers, config, platforms, signatures)

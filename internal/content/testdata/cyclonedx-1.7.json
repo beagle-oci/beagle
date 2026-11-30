@@ -1,0 +1,29 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "serialNumber": "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-11-25T14:00:00Z",
+    "lifecycles": [{"phase": "build"}],
+    "tools": {"components": [{"type": "application", "name": "cdxgen", "version": "12.0.0"}]},
+    "component": {"type": "application", "group": "com.example", "name": "billing", "version": "3.1.0"}
+  },
+  "components": [
+    {"type": "library", "name": "libpq", "version": "16.4", "purl": "pkg:generic/libpq@16.4",
+     "licenses": [{"license": {"id": "PostgreSQL", "acknowledgement": "declared"}},
+                  {"expression": "PostgreSQL OR MIT", "acknowledgement": "concluded"}]},
+    {"type": "library", "name": "dual", "version": "1.0.0", "purl": "pkg:cargo/dual@1.0.0",
+     "licenses": [{"expression": "MIT OR Apache-2.0"}, {"license": {"id": "BSD-3-Clause"}}]},
+    {"type": "library", "name": "readline", "version": "8.2", "purl": "pkg:generic/readline@8.2",
+     "licenses": [{"license": {"id": "GPL-3.0-or-later", "acknowledgement": "declared"}},
+                  {"license": {"id": "GPL-3.0-only", "acknowledgement": "concluded"}}]},
+    {"type": "cryptographic-asset", "name": "AES-256-GCM", "bom-ref": "crypto/algorithm/aes-256-gcm",
+     "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "ae", "parameterSetIdentifier": "256"}}}
+  ],
+  "citations": [
+    {"bom-ref": "citation-1", "pointers": ["/components/0/licenses"], "timestamp": "2026-11-25T14:00:00Z",
+     "attributedTo": "license-scanner", "note": "Concluded from the source files."}
+  ]
+}
