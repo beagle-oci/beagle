@@ -72,9 +72,13 @@ func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
 	noHarbor := fs.Bool("no-harbor", false, "do not use the Harbor API, even if the registry is Harbor")
 	noVerify := fs.Bool("no-verify", false, "do not verify cosign signatures")
 	sigstoreRoot := fs.String("sigstore-root", "", "verify against this `trusted_root.json` instead of the Sigstore public-good instance")
-	var keys keyFiles
-	fs.Var(&keys, "key", "verify key-signed cosign signatures with this public `key` file (repeatable)")
-	ignoreTlog := fs.Bool("insecure-ignore-tlog", false, "accept key-signed signatures without a transparency log entry")
+	var vf verifyFlags
+	fs.Var(&vf.keys, "key", "verify key-signed cosign signatures with this public `key` file (repeatable)")
+	fs.BoolVar(&vf.ignoreTlog, "insecure-ignore-tlog", false, "accept key-signed signatures without a transparency log entry")
+	fs.StringVar(&vf.identity, "certificate-identity", "", "trust keyless signatures only from this `signer` (email or URI)")
+	fs.StringVar(&vf.identityRegexp, "certificate-identity-regexp", "", "trust keyless signatures only from signers matching this `regexp`")
+	fs.StringVar(&vf.issuer, "certificate-oidc-issuer", "", "trust keyless signatures only from this OIDC `issuer`")
+	fs.StringVar(&vf.issuerRegexp, "certificate-oidc-issuer-regexp", "", "trust keyless signatures only from OIDC issuers matching this `regexp`")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -91,7 +95,8 @@ func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
 		return ui.Options{}, errors.New("expected exactly one registry argument")
 	}
 
-	verifier, err := newVerifier(*noVerify, *sigstoreRoot, keys, *ignoreTlog)
+	vf.disabled, vf.trustedRoot = *noVerify, *sigstoreRoot
+	verifier, err := newVerifier(vf)
 	if err != nil {
 		return ui.Options{}, err
 	}
@@ -139,29 +144,51 @@ type keyFiles []string
 func (k *keyFiles) String() string     { return strings.Join(*k, ",") }
 func (k *keyFiles) Set(v string) error { *k = append(*k, v); return nil }
 
+// verifyFlags are the flags that set up signature verification.
+type verifyFlags struct {
+	disabled                 bool
+	trustedRoot              string
+	keys                     keyFiles
+	ignoreTlog               bool
+	identity, identityRegexp string
+	issuer, issuerRegexp     string
+}
+
+func (f verifyFlags) identitySet() bool {
+	return f.identity != "" || f.identityRegexp != "" || f.issuer != "" || f.issuerRegexp != ""
+}
+
 // newVerifier sets up cosign signature verification: against the Sigstore
 // public-good instance by default or a trusted_root.json if given, plus
-// public keys for key-signed signatures; or not at all.
-func newVerifier(disabled bool, trustedRoot string, keys []string, ignoreTlog bool) (*sigverify.Verifier, error) {
-	if disabled {
-		if trustedRoot != "" || len(keys) > 0 || ignoreTlog {
-			return nil, errors.New("--no-verify excludes --sigstore-root, --key and --insecure-ignore-tlog")
+// public keys for key-signed signatures and an expected signer for keyless
+// ones; or not at all.
+func newVerifier(f verifyFlags) (*sigverify.Verifier, error) {
+	if f.disabled {
+		if f.trustedRoot != "" || len(f.keys) > 0 || f.ignoreTlog || f.identitySet() {
+			return nil, errors.New("--no-verify excludes the other verification flags")
 		}
 		return nil, nil
 	}
 	var opts []sigverify.Option
-	for _, path := range keys {
+	for _, path := range f.keys {
 		k, err := sigverify.LoadKey(path)
 		if err != nil {
 			return nil, fmt.Errorf("--key: %w", err)
 		}
 		opts = append(opts, sigverify.WithKeys(k))
 	}
-	if ignoreTlog {
+	if f.ignoreTlog {
 		opts = append(opts, sigverify.WithoutTlogForKeys())
 	}
-	if trustedRoot != "" {
-		return sigverify.NewFromFile(trustedRoot, opts...)
+	if f.identitySet() {
+		id, err := sigverify.NewIdentity(f.identity, f.identityRegexp, f.issuer, f.issuerRegexp)
+		if err != nil {
+			return nil, fmt.Errorf("--certificate-identity(-regexp) and --certificate-oidc-issuer(-regexp): %w", err)
+		}
+		opts = append(opts, sigverify.WithIdentity(id))
+	}
+	if f.trustedRoot != "" {
+		return sigverify.NewFromFile(f.trustedRoot, opts...)
 	}
 	return sigverify.NewPublicGood(opts...), nil
 }

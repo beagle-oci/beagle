@@ -8,6 +8,8 @@
 // --sigstore-root (make run-demo) to see them verified. v0.9.0 carries a
 // signature from another instance, which shows up as invalid. chart:0.2.0 is
 // signed with a key whose public half goes to bin/demo-cosign.pub (--key).
+// docs:latest is validly signed by someone other than release@beagle.example,
+// which make run-demo expects: it shows up as untrusted.
 //
 // Usage:
 //
@@ -271,7 +273,15 @@ func (s *seeder) run(ctx context.Context) error {
 	if err := docs.Tag(ctx, d, "latest"); err != nil {
 		return err
 	}
-	log.Printf("pushed %s/%s/docs:latest", s.host, s.prefix)
+	// A valid signature, but not by the release identity.
+	docsSig, err := s.sigstore.SignImage(d.Digest, "intern@beagle.example", demoIssuer)
+	if err != nil {
+		return err
+	}
+	if _, err := attach(ctx, docs, d, bundleType, bundleAnnotations(predicateCosignSign), bundleType, string(docsSig)); err != nil {
+		return err
+	}
+	log.Printf("pushed %s/%s/docs:latest (signed by an unexpected identity)", s.host, s.prefix)
 	return nil
 }
 

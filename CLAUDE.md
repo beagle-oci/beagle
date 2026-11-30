@@ -147,6 +147,11 @@ install.sh           curl | sh installer for GitHub release binaries
   material (hints are ignored) plus the trusted root for the transparency
   log; `WithoutTlogForKeys` (`--insecure-ignore-tlog`) drops the log
   requirement and the need for the trusted root. `Result.Key` names the key.
+- `sigverify.WithIdentity` (`--certificate-identity(-regexp)` plus
+  `--certificate-oidc-issuer(-regexp)`, both required like in cosign) checks
+  the signer after the signature, so a valid signature by someone else is
+  `Untrusted` (`!`) rather than `Invalid`. `Result.Valid()` covers both.
+  The policy applies to keyless signatures only.
 - Notation signatures are reported as unverified until they are supported.
 
 ## Testing

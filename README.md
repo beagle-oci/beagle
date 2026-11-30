@@ -131,6 +131,8 @@ beagle localhost:5050/demo/app:v1.0.0     # open a manifest directly
 | `--sigstore-root <file>` | Verify against this `trusted_root.json` instead of the Sigstore public-good instance |
 | `--key <file>` | Verify key-signed signatures with this public key (repeatable), like `cosign verify --key` |
 | `--insecure-ignore-tlog` | Accept key-signed signatures that are not in a transparency log |
+| `--certificate-identity <id>` / `--certificate-identity-regexp <re>` | Trust keyless signatures only from this signer (email or URI) |
+| `--certificate-oidc-issuer <url>` / `--certificate-oidc-issuer-regexp <re>` | ... and only from this OIDC issuer |
 | `--version`    | Print the version                                     |
 
 Many registries (Docker Hub, GHCR, …) do not expose the catalog API. In that
@@ -159,7 +161,8 @@ referrers, or the tag fallback) and the older `sha256-<hex>.sig` tags.
 
 | `SIGNED` | Meaning |
 | -------- | ------- |
-| `✓ cosign` | At least one signature is valid |
+| `✓ cosign` | At least one signature is valid (and from the expected signer, if you set one) |
+| `! cosign` | A signature is valid, but not from the expected signer |
 | `✗ cosign` | Signatures are attached, but none is valid |
 | `? notation` | Attached, but cannot be verified: Notation (not supported yet), signed with a key not given with `--key`, or the trusted root or registry was unavailable |
 | `… cosign` | Being verified |
@@ -171,7 +174,19 @@ keys you pass with `--key cosign.pub`; any of several keys may match. Like
 signatures made with `--tlog-upload=false` add `--insecure-ignore-tlog`.
 
 A valid signature proves that the holder of an identity signed the image, not
-that you should trust that identity. The manifest view of an image, a Helm
+that you should trust that identity: anyone with a GitHub or Google account
+can sign keyless. Tell beagle whom you expect, with the same flags as
+`cosign verify`, and only those signatures get a `✓`; valid signatures from
+anyone else get a `!`:
+
+```sh
+beagle --certificate-identity-regexp '^https://github.com/my-org/' \
+       --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+       ghcr.io/my-org/my-app
+```
+
+The identity applies to every repository in the session; key-signed
+signatures are trusted by their key. The manifest view of an image, a Helm
 chart or any other artifact shows who
 signed it (email, CI workflow or key, OIDC issuer, source repository and commit)
 and when it was logged; the referrer tree has a `VERIFIED` column for every
@@ -245,6 +260,8 @@ The demo signatures come from a virtual Sigstore instance; `make seed` writes
 its trust root to `bin/demo-trusted-root.json`. `v0.9.0` carries a signature
 from another instance and shows up as invalid. `demo/chart:0.2.0` is signed
 with a key; `make seed` writes its public key to `bin/demo-cosign.pub`.
+`make run-demo` expects `release@beagle.example` as signer, so
+`demo/docs:latest`, signed by someone else, shows up as untrusted.
 
 The dev registries use ports 5050/5051 because macOS' AirPlay Receiver
 occupies port 5000 and answers every request with `403 Forbidden`.
@@ -257,9 +274,9 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
 
 ## Roadmap
 
-1. Signature verification: cosign (keyless and `--key`) is done; next are
-   Notation (trust policy and store) and identity policies (trusted signers
-   per repository)
+1. Signature verification: cosign (keyless, `--key`, expected signer) is done;
+   next are Notation (trust policy and store) and expected signers per
+   repository (with the config file, item 3)
 2. SBOM viewer (packages, licenses), attestation viewer (SLSA provenance) and a
    vulnerability report summary
 3. Config file with registry contexts like kubeconfig (`:ctx`), per-registry

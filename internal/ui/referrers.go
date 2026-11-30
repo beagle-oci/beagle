@@ -90,13 +90,7 @@ const verifiedColumn = 5
 // mark shows the verification state of a node.
 func (v *referrersView) mark(n *oci.TreeNode) string {
 	if r := v.verified[n]; r != nil {
-		switch r.Status {
-		case sigverify.Verified:
-			return "✓"
-		case sigverify.Invalid:
-			return "✗"
-		}
-		return "?"
+		return verificationMark(r)
 	}
 	if v.verifying[n] {
 		return "…"

@@ -137,13 +137,15 @@ func (vf *verification) fields() []summaryField {
 			status += ", " + r.PredicateType
 		}
 		status += ")"
+	case sigverify.Untrusted:
+		status = "! valid, but not the expected signer"
 	case sigverify.Invalid:
 		status = "✗ invalid: " + r.Reason
 	default:
 		status = "? not verified: " + r.Reason
 	}
 	out := []summaryField{{label: vf.label, value: status, style: verificationStyle(&r)}}
-	if r.Status != sigverify.Verified {
+	if !r.Valid() {
 		return out
 	}
 	switch {
@@ -169,6 +171,9 @@ func (vf *verification) fields() []summaryField {
 			logged += fmt.Sprintf("  (log index %d)", r.LogIndex)
 		}
 		out = append(out, summaryField{label: "Logged", value: logged})
+	}
+	if r.Status == sigverify.Untrusted {
+		out = append(out, summaryField{label: "Expected", value: r.Expected, style: &styleHigh})
 	}
 	return out
 }
