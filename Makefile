@@ -19,10 +19,8 @@ install: ## Install beagle into GOBIN
 run: build ## Run beagle against $(REGISTRY)
 	./bin/$(BINARY) $(REGISTRY)
 
-run-demo: build ## Open $(DEMO_REPO) on $(REGISTRY), trusting the signatures from `make seed`
-	./bin/$(BINARY) --sigstore-root bin/demo-trusted-root.json --key bin/demo-cosign.pub \
-		--certificate-identity release@beagle.example --certificate-oidc-issuer https://accounts.beagle.example \
-		$(REGISTRY)/$(DEMO_REPO)
+run-demo: build ## Open $(DEMO_REPO) with the contexts written by `make seed` (try :ctx)
+	./bin/$(BINARY) --config bin/demo-config.yaml --context demo $(DEMO_REPO)
 
 test: ## Run unit tests
 	go test ./...
@@ -55,7 +53,7 @@ registry: ## Start an in-memory OCI registry with the referrers API on :5050
 registry-noreferrers: ## Start a registry without the referrers API on :5051 (tag fallback)
 	go run $(OLAREG) serve --addr 127.0.0.1 --port 5051 --store-type mem --api-referrer=false --api-delete
 
-seed: ## Push demo content (images, signatures, SBOMs, charts) to $(REGISTRY)
+seed: ## Push demo content (images, signatures, SBOMs, charts) to $(REGISTRY), write bin/demo-config.yaml
 	go run ./hack/seed $(REGISTRY)
 
 clean:

@@ -32,6 +32,7 @@ func helpSections() []helpSection {
 			{":repo <name>", "open a repository"},
 			{":open <repo:tag|@digest>", "open a manifest"},
 			{":referrers <ref>", "referrer tree of a manifest"},
+			{":ctx [name]", "list or switch contexts"},
 			{":time [age|timestamp]", "switch the time format"},
 			{":q", "quit"},
 		}},

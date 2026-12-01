@@ -562,3 +562,64 @@ func TestUntrustedAttestationIsNoSignature(t *testing.T) {
 		t.Fatalf("attestation as signature: %v %q", r.Status, r.Reason)
 	}
 }
+
+func TestRepositoryPolicies(t *testing.T) {
+	s := newSigstore(t)
+	kp, key := newKey(t)
+	f := &fakeRegistry{manifests: map[string]*oci.Manifest{}, blobs: map[digest.Digest][]byte{}}
+	bundleType := "application/vnd.dev.sigstore.bundle.v0.3+json"
+	f.manifest("sha256:alice", f.layer(bundleType, must[[]byte](t)(s.SignImage(subject, alice, issuer)), nil))
+	f.manifest("sha256:bob", f.layer(bundleType, must[[]byte](t)(s.SignImage(subject, "bob@example.com", issuer)), nil))
+	f.manifest("sha256:key", f.layer(bundleType, must[[]byte](t)(s.SignImageWithKey(kp, subject, true)), nil))
+	ref := func(r string) oci.SignatureRef {
+		return oci.SignatureRef{Format: oci.FormatCosign, Descriptor: ocispec.Descriptor{Digest: digest.Digest(r)}}
+	}
+	identity := func(san string) Identity {
+		id, err := NewIdentity(san, "", issuer, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	prefix := func(p string) func(string) bool { return func(r string) bool { return strings.HasPrefix(r, p) } }
+
+	loads := 0
+	v := newVerifier("test", func() (root.TrustedMaterial, error) { loads++; return s.Material(), nil }, []Option{
+		WithIdentity(identity(alice)),
+		WithRepositoryPolicy(prefix("team-b/"), WithIdentity(identity("bob@example.com"))),
+		WithRepositoryPolicy(prefix("keys/"), WithKeys(key)),
+		WithRepositoryPolicy(prefix("team-b/"), WithKeys(key)), // never reached: the first match wins
+	})
+	if src := v.Source(); src != "test, signer "+alice+" ("+issuer+"), 3 repository policies" {
+		t.Errorf("source %q", src)
+	}
+	ctx := context.Background()
+	for _, c := range []struct {
+		repo, sig string
+		want      Status
+		expected  string
+	}{
+		{"team-a/app", "sha256:alice", Verified, ""},
+		{"team-a/app", "sha256:bob", Untrusted, alice},
+		{"team-b/app", "sha256:bob", Verified, ""},
+		{"team-b/app", "sha256:alice", Untrusted, "bob@example.com"},
+		{"team-b/app", "sha256:key", Unverified, ""}, // the policy has no keys
+		{"keys/app", "sha256:key", Verified, ""},
+		{"keys/app", "sha256:bob", Verified, ""}, // no identity in that policy
+	} {
+		r := v.Signature(ctx, f, c.repo, subject, ref(c.sig))
+		if r.Status != c.want || (c.expected != "" && !strings.HasPrefix(r.Expected, c.expected)) {
+			t.Errorf("%s in %s: %v %q, expected %q", c.sig, c.repo, r.Status, r.Reason, r.Expected)
+		}
+	}
+	if m := f.manifests["sha256:bob"]; v.Manifest(ctx, f, "team-b/x", subject, m).Status != Verified {
+		t.Error("Manifest picks the policy too")
+	}
+	if loads != 1 {
+		t.Errorf("the trusted root should be shared, got %d loads", loads)
+	}
+	one := New(s.Material(), WithRepositoryPolicy(prefix("x"), WithKeys(key)))
+	if src := one.Source(); src != "custom trusted root, 1 repository policy" {
+		t.Errorf("source %q", src)
+	}
+}

@@ -5,6 +5,8 @@ package ui
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +36,19 @@ type Options struct {
 	// Repository and Reference optionally select where beagle starts.
 	Repository string
 	Reference  string
+
+	// Context names the context of the config file in use, if any.
+	Context string
+	// Contexts are the contexts :ctx lists, from ConfigPath.
+	Contexts   []ContextInfo
+	ConfigPath string
+	// Switch connects to another context and returns the options for it:
+	// the connection fields and where to start. Optional.
+	Switch func(ctx context.Context, name string) (Options, error)
+	// Aliases map command names to commands.
+	Aliases map[string]string
+	// Skin maps color roles to colors.
+	Skin map[string]string
 }
 
 type inputMode int
@@ -52,18 +67,24 @@ const flashDuration = 4 * time.Second
 
 // App is the root Bubble Tea model.
 type App struct {
-	env     *env
-	cancel  context.CancelFunc
-	opts    Options
-	stack   []view
-	nextID  int
-	width   int
-	height  int
-	mode    inputMode
-	input   textinput.Model
-	spinner spinner.Model
-	spin    bool
-	help    bool
+	env *env
+	// root lives as long as the app; each connection's env has a context
+	// of its own below it, cancelled when switching contexts.
+	root      context.Context
+	cancel    context.CancelFunc
+	envCancel context.CancelFunc
+	// switching names the context being connected to.
+	switching string
+	opts      Options
+	stack     []view
+	nextID    int
+	width     int
+	height    int
+	mode      inputMode
+	input     textinput.Model
+	spinner   spinner.Model
+	spin      bool
+	help      bool
 
 	flashText  string
 	flashLevel flashLevel
@@ -72,22 +93,43 @@ type App struct {
 
 // New creates the app.
 func New(opts Options) *App {
-	ctx, cancel := context.WithCancel(context.Background())
+	if len(opts.Skin) > 0 {
+		applySkin(opts.Skin)
+	}
+	root, cancel := context.WithCancel(context.Background())
 	in := textinput.New()
 	in.ShowSuggestions = true
 	in.PromptStyle = stylePrompt
 	in.CompletionStyle = styleMuted
-	return &App{
-		env:     &env{ctx: ctx, client: opts.Client, harbor: opts.Harbor, meta: opts.Metadata, verifier: opts.Verifier},
+	a := &App{
+		root:    root,
 		cancel:  cancel,
 		opts:    opts,
 		input:   in,
 		spinner: spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(styleLogo)),
 	}
+	a.connect(opts)
+	return a
+}
+
+// connect sets up the env for the connection in opts.
+func (a *App) connect(opts Options) {
+	if a.envCancel != nil {
+		a.envCancel()
+	}
+	ctx, cancel := context.WithCancel(a.root)
+	a.env = &env{ctx: ctx, client: opts.Client, harbor: opts.Harbor, meta: opts.Metadata, verifier: opts.Verifier}
+	a.envCancel = cancel
 }
 
 // Init implements tea.Model.
 func (a *App) Init() tea.Cmd {
+	return tea.Batch(append(a.start(), a.startSpinner())...)
+}
+
+// start pushes the start views: the repositories or Harbor projects, and the
+// repository and manifest beagle was asked to open.
+func (a *App) start() []tea.Cmd {
 	var cmds []tea.Cmd
 	if a.env.harbor != nil {
 		cmds = append(cmds, a.pushView(newProjectsView()))
@@ -105,8 +147,45 @@ func (a *App) Init() tea.Cmd {
 			cmds = append(cmds, a.pushView(newManifestView(repo, a.opts.Reference, nil)))
 		}
 	}
-	cmds = append(cmds, a.startSpinner())
-	return tea.Batch(cmds...)
+	return cmds
+}
+
+// contextSwitchedMsg carries the connection to another context.
+type contextSwitchedMsg struct {
+	name string
+	opts Options
+	err  error
+}
+
+// switchContext connects to the named context in the background.
+func (a *App) switchContext(name string) tea.Cmd {
+	if !slices.ContainsFunc(a.opts.Contexts, func(c ContextInfo) bool { return c.Name == name }) || a.opts.Switch == nil {
+		return flash(flashError, "unknown context %q, see :ctx", name)
+	}
+	if a.switching != "" {
+		return flash(flashWarn, "still connecting to %s", a.switching)
+	}
+	a.switching = name
+	sw, ctx := a.opts.Switch, a.root
+	return tea.Batch(flash(flashInfo, "Connecting to %s…", name), a.startSpinner(), func() tea.Msg {
+		opts, err := sw(ctx, name)
+		return contextSwitchedMsg{name: name, opts: opts, err: err}
+	})
+}
+
+// contextSwitched starts over with the new connection, or reports why there
+// is none and stays.
+func (a *App) contextSwitched(msg contextSwitchedMsg) tea.Cmd {
+	a.switching = ""
+	if msg.err != nil {
+		return flash(flashError, "context %s: %v", msg.name, msg.err)
+	}
+	n := msg.opts
+	a.opts.Client, a.opts.Harbor, a.opts.Metadata, a.opts.Verifier = n.Client, n.Harbor, n.Metadata, n.Verifier
+	a.opts.Repository, a.opts.Reference, a.opts.Context = n.Repository, n.Reference, msg.name
+	a.connect(a.opts)
+	a.stack, a.help = nil, false
+	return tea.Batch(append(a.start(), flash(flashInfo, "Switched to context %s", msg.name))...)
 }
 
 func (a *App) top() view { return a.stack[len(a.stack)-1] }
@@ -141,6 +220,9 @@ func (a *App) pop() {
 }
 
 func (a *App) anyLoading() bool {
+	if a.switching != "" {
+		return true
+	}
 	for _, v := range a.stack {
 		if v.loading() {
 			return true
@@ -178,6 +260,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = a.pushView(msg.v)
 	case popMsg:
 		a.pop()
+	case switchContextMsg:
+		cmd = a.switchContext(msg.name)
+	case contextSwitchedMsg:
+		cmd = a.contextSwitched(msg)
 	case flashMsg:
 		a.flashSeq++
 		a.flashText, a.flashLevel = msg.text, msg.level
@@ -293,12 +379,29 @@ func (a *App) handleInput(msg tea.KeyMsg) tea.Cmd {
 	return cmd
 }
 
-var commandNames = []string{"repos", "repo ", "open ", "referrers ", "time", "time age", "time timestamp", "help", "quit"}
+var commandNames = []string{"repos", "repo ", "open ", "referrers ", "time", "time age", "time timestamp", "ctx", "help", "quit"}
+
+// builtinCommands are the commands of runCommand; aliases cannot replace them.
+var builtinCommands = map[string]bool{
+	"q": true, "q!": true, "quit": true, "exit": true, "help": true, "h": true, "?": true,
+	"repos": true, "repositories": true, "catalog": true, "projects": true, "project": true, "p": true,
+	"repo": true, "tags": true, "cd": true, "open": true, "o": true, "manifest": true,
+	"referrers": true, "ref": true, "tree": true, "time": true, "times": true,
+	"ctx": true, "context": true, "contexts": true,
+}
 
 func (a *App) suggestions() []string {
 	out := append([]string{}, commandNames...)
 	if a.env.harbor != nil {
 		out = append(out, "projects", "project ")
+	}
+	for _, c := range a.opts.Contexts {
+		out = append(out, "ctx "+c.Name)
+	}
+	for _, name := range slices.Sorted(maps.Keys(a.opts.Aliases)) {
+		if !builtinCommands[name] {
+			out = append(out, name)
+		}
 	}
 	seen := map[string]bool{}
 	for _, v := range a.stack {
@@ -319,8 +422,22 @@ func (a *App) suggestions() []string {
 	return out
 }
 
+// expandAlias replaces an alias at the start of line by its command.
+// Aliases expand once and never replace a built-in command.
+func (a *App) expandAlias(line string) string {
+	name, arg, _ := strings.Cut(line, " ")
+	expansion, ok := a.opts.Aliases[name]
+	if !ok || builtinCommands[name] {
+		return line
+	}
+	if arg = strings.TrimSpace(arg); arg != "" {
+		return strings.TrimSpace(expansion) + " " + arg
+	}
+	return strings.TrimSpace(expansion)
+}
+
 func (a *App) runCommand(line string) tea.Cmd {
-	cmd, arg, _ := strings.Cut(line, " ")
+	cmd, arg, _ := strings.Cut(a.expandAlias(line), " ")
 	arg = strings.TrimSpace(arg)
 	switch cmd {
 	case "":
@@ -364,6 +481,11 @@ func (a *App) runCommand(line string) tea.Cmd {
 			return flashErr(err)
 		}
 		return a.pushView(newReferrersView(repo, ref, nil))
+	case "ctx", "context", "contexts":
+		if arg != "" {
+			return a.switchContext(arg)
+		}
+		return a.pushView(newContextsView(a.opts.Contexts, a.opts.Context, a.opts.ConfigPath))
 	case "time", "times":
 		switch arg {
 		case "":
@@ -457,13 +579,17 @@ func (a *App) renderHeader(top view) string {
 	if c.PlainHTTP() {
 		transport = "http (plain)"
 	}
+	registry := c.Host()
+	if a.opts.Context != "" {
+		registry += " (context " + a.opts.Context + ")"
+	}
 	if a.headerHeight() == 1 {
-		line := styleLogo.Render(" beagle ") + styleLabel.Render("registry: ") + styleValue.Render(c.Host()) +
+		line := styleLogo.Render(" beagle ") + styleLabel.Render("registry: ") + styleValue.Render(registry) +
 			styleLabel.Render("  transport: ") + styleValue.Render(transport) + styleMuted.Render("  ? help")
 		return ansi.Truncate(line, a.width, "")
 	}
 	info := [][2]string{
-		{"Registry", c.Host()},
+		{"Registry", registry},
 		{"Transport", transport},
 		{"Auth", c.AuthSource()},
 	}
