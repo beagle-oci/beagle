@@ -8,11 +8,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/beagle-oci/beagle/internal/config"
 	"github.com/beagle-oci/beagle/internal/dockerhub"
 	"github.com/beagle-oci/beagle/internal/harbor"
 	"github.com/beagle-oci/beagle/internal/meta"
@@ -28,13 +32,20 @@ const usage = `beagle - sniff around OCI registries
 
 Usage:
   beagle [flags] <registry>[/<repository>[:<tag>|@<digest>]]
+  beagle [flags] --context <name> [<repository>[:<tag>|@<digest>]]
+  beagle [flags]                      (the current-context of the config file)
 
 On Harbor, beagle lists projects via the Harbor API (no admin rights needed).
+
+Contexts in the config file (~/.config/beagle/config.yaml, $BEAGLE_CONFIG or
+--config) store registries with their settings; flags override them. A
+registry given as argument takes the settings of the first context for it.
 
 Examples:
   beagle ghcr.io/oras-project/oras
   beagle localhost:5050
   beagle --insecure harbor.example.com/library/nginx:1.27
+  beagle --context prod library/nginx
 
 Flags:
 `
@@ -57,6 +68,63 @@ func main() {
 // --version) and there is nothing to start.
 var errDone = errors.New("done")
 
+// connectTimeout bounds connecting to a registry.
+const connectTimeout = 15 * time.Second
+
+// settings say how to connect to a registry: from a context, flags or both.
+type settings struct {
+	context                    string
+	target                     string
+	plainHTTP, https, insecure bool
+	noHarbor                   bool
+	verify                     verifySettings
+}
+
+// verifySettings set up signature verification. The ...From fields name
+// where a setting came from, for errors.
+type verifySettings struct {
+	disabled               bool
+	trustedRoot, rootFrom  string
+	signer                 config.Signer
+	keysFrom, identityFrom string
+	policies               []config.Policy
+	policiesFrom           string
+}
+
+// fromContext takes the settings of a context.
+func fromContext(c *config.Context) settings {
+	in := fmt.Sprintf("context %q: ", c.Name)
+	return settings{
+		context:   c.Name,
+		target:    c.Registry,
+		plainHTTP: c.PlainHTTP,
+		https:     c.HTTPS,
+		insecure:  c.Insecure,
+		noHarbor:  c.NoHarbor,
+		verify: verifySettings{
+			disabled:     c.NoVerify,
+			trustedRoot:  c.SigstoreRoot,
+			rootFrom:     in + "sigstore-root",
+			signer:       c.Signer,
+			keysFrom:     in + "keys",
+			identityFrom: in + "certificate-identity(-regexp) and certificate-oidc-issuer(-regexp)",
+			policies:     c.Policies,
+			policiesFrom: in,
+		},
+	}
+}
+
+// keyFiles collects repeated --key flags.
+type keyFiles struct{ files *[]string }
+
+func (k keyFiles) String() string {
+	if k.files == nil {
+		return ""
+	}
+	return strings.Join(*k.files, ",")
+}
+func (k keyFiles) Set(v string) error { *k.files = append(*k.files, v); return nil }
+
 // setup parses the arguments, connects to the registry and returns the UI
 // options. It does everything except starting the TUI, so it can be tested.
 func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
@@ -66,19 +134,24 @@ func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
 		fmt.Fprint(fs.Output(), usage)
 		fs.PrintDefaults()
 	}
-	plainHTTP := fs.Bool("plain-http", false, "use HTTP instead of HTTPS (default for localhost)")
-	forceHTTPS := fs.Bool("https", false, "force HTTPS, even for localhost")
-	insecure := fs.Bool("insecure", false, "skip TLS certificate verification")
-	noHarbor := fs.Bool("no-harbor", false, "do not use the Harbor API, even if the registry is Harbor")
-	noVerify := fs.Bool("no-verify", false, "do not verify cosign signatures")
-	sigstoreRoot := fs.String("sigstore-root", "", "verify against this `trusted_root.json` instead of the Sigstore public-good instance")
-	var vf verifyFlags
-	fs.Var(&vf.keys, "key", "verify key-signed cosign signatures with this public `key` file (repeatable)")
-	fs.BoolVar(&vf.ignoreTlog, "insecure-ignore-tlog", false, "accept key-signed signatures without a transparency log entry")
-	fs.StringVar(&vf.identity, "certificate-identity", "", "trust keyless signatures only from this `signer` (email or URI)")
-	fs.StringVar(&vf.identityRegexp, "certificate-identity-regexp", "", "trust keyless signatures only from signers matching this `regexp`")
-	fs.StringVar(&vf.issuer, "certificate-oidc-issuer", "", "trust keyless signatures only from this OIDC `issuer`")
-	fs.StringVar(&vf.issuerRegexp, "certificate-oidc-issuer-regexp", "", "trust keyless signatures only from OIDC issuers matching this `regexp`")
+	var cli settings
+	cli.verify.rootFrom, cli.verify.keysFrom = "--sigstore-root", "--key"
+	cli.verify.identityFrom = "--certificate-identity(-regexp) and --certificate-oidc-issuer(-regexp)"
+	configPath := fs.String("config", "", "read contexts, aliases and skin from this `file` (default ~/.config/beagle/config.yaml)")
+	contextName := fs.String("context", "", "use this context of the config file")
+	fs.BoolVar(&cli.plainHTTP, "plain-http", false, "use HTTP instead of HTTPS (default for localhost)")
+	fs.BoolVar(&cli.https, "https", false, "force HTTPS, even for localhost")
+	fs.BoolVar(&cli.insecure, "insecure", false, "skip TLS certificate verification")
+	fs.BoolVar(&cli.noHarbor, "no-harbor", false, "do not use the Harbor API, even if the registry is Harbor")
+	fs.BoolVar(&cli.verify.disabled, "no-verify", false, "do not verify cosign signatures")
+	fs.StringVar(&cli.verify.trustedRoot, "sigstore-root", "", "verify against this `trusted_root.json` instead of the Sigstore public-good instance")
+	signer := &cli.verify.signer
+	fs.Var(keyFiles{&signer.Keys}, "key", "verify key-signed cosign signatures with this public `key` file (repeatable)")
+	fs.BoolVar(&signer.InsecureIgnoreTlog, "insecure-ignore-tlog", false, "accept key-signed signatures without a transparency log entry")
+	fs.StringVar(&signer.CertificateIdentity, "certificate-identity", "", "trust keyless signatures only from this `signer` (email or URI)")
+	fs.StringVar(&signer.CertificateIdentityRegexp, "certificate-identity-regexp", "", "trust keyless signatures only from signers matching this `regexp`")
+	fs.StringVar(&signer.CertificateOIDCIssuer, "certificate-oidc-issuer", "", "trust keyless signatures only from this OIDC `issuer`")
+	fs.StringVar(&signer.CertificateOIDCIssuerRegexp, "certificate-oidc-issuer-regexp", "", "trust keyless signatures only from OIDC issuers matching this `regexp`")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -90,31 +163,187 @@ func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
 		fmt.Fprintln(stdout, "beagle", version)
 		return ui.Options{}, errDone
 	}
-	if fs.NArg() != 1 {
-		fs.Usage()
-		return ui.Options{}, errors.New("expected exactly one registry argument")
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if set["no-verify"] && cli.verify.disabled &&
+		(cli.verify.trustedRoot != "" || len(signer.Keys) > 0 || signer.InsecureIgnoreTlog || signer.IdentitySet()) {
+		return ui.Options{}, errors.New("--no-verify excludes the other verification flags")
 	}
 
-	vf.disabled, vf.trustedRoot = *noVerify, *sigstoreRoot
-	verifier, err := newVerifier(vf)
+	path, explicit := config.DefaultPath()
+	if *configPath != "" {
+		path, explicit = *configPath, true
+	}
+	cfg := &config.Config{}
+	if path != "" {
+		var err error
+		if cfg, err = config.Load(path, explicit); err != nil {
+			return ui.Options{}, err
+		}
+	}
+
+	s, err := chooseSettings(cfg, *contextName, fs.Args())
+	if errors.Is(err, errUsage) {
+		fs.Usage()
+	}
+	if err != nil {
+		return ui.Options{}, err
+	}
+	s = s.override(cli, set)
+
+	ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
+	defer cancel()
+	opts, err := connect(ctx, s)
+	if err != nil {
+		return ui.Options{}, err
+	}
+	opts.ConfigPath = cfg.Path
+	opts.Aliases = cfg.Aliases
+	opts.Skin = cfg.Skin
+	for _, c := range cfg.Contexts {
+		opts.Contexts = append(opts.Contexts, ui.ContextInfo{Name: c.Name, Registry: c.Registry, Signatures: describeVerification(&c)})
+	}
+	opts.Switch = func(ctx context.Context, name string) (ui.Options, error) {
+		c, ok := cfg.Context(name)
+		if !ok {
+			return ui.Options{}, fmt.Errorf("unknown context %q", name)
+		}
+		ctx, cancel := context.WithTimeout(ctx, connectTimeout)
+		defer cancel()
+		return connect(ctx, fromContext(c))
+	}
+	return opts, nil
+}
+
+// errUsage marks errors that come with the usage text.
+var errUsage = errors.New("usage")
+
+// chooseSettings picks the context and target: the named context with an
+// optional repository, a registry argument with the settings of its first
+// context, or the current context.
+func chooseSettings(cfg *config.Config, name string, args []string) (settings, error) {
+	if len(args) > 1 {
+		return settings{}, fmt.Errorf("%w: expected one registry argument, got %d", errUsage, len(args))
+	}
+	switch {
+	case name != "":
+		c, ok := cfg.Context(name)
+		if !ok {
+			return settings{}, unknownContext(cfg, name)
+		}
+		s := fromContext(c)
+		if len(args) == 1 {
+			// The argument is a repository in the context's registry.
+			host, _, _ := config.ParseTarget(c.Registry)
+			s.target = host + "/" + strings.TrimPrefix(args[0], host+"/")
+		}
+		return s, nil
+	case len(args) == 1:
+		host, repo, _ := config.ParseTarget(args[0])
+		c, ok := cfg.ForRegistry(host)
+		if !ok {
+			return settings{target: args[0]}, nil
+		}
+		s := fromContext(c)
+		if repo != "" {
+			s.target = args[0]
+		}
+		return s, nil
+	case cfg.CurrentContext != "":
+		c, _ := cfg.Context(cfg.CurrentContext)
+		return fromContext(c), nil
+	}
+	where := "a config file"
+	if cfg.Path != "" {
+		where = cfg.Path
+	}
+	return settings{}, fmt.Errorf("%w: expected a registry argument, --context or a current-context in %s", errUsage, where)
+}
+
+func unknownContext(cfg *config.Config, name string) error {
+	if len(cfg.Contexts) == 0 {
+		where := "no config file"
+		if cfg.Path != "" {
+			where = cfg.Path + " defines none"
+		}
+		return fmt.Errorf("unknown context %q: %s", name, where)
+	}
+	names := make([]string, len(cfg.Contexts))
+	for i, c := range cfg.Contexts {
+		names[i] = c.Name
+	}
+	return fmt.Errorf("unknown context %q, known are %s", name, strings.Join(names, ", "))
+}
+
+// override applies the flags given on the command line.
+func (s settings) override(cli settings, set map[string]bool) settings {
+	if set["plain-http"] {
+		s.plainHTTP = cli.plainHTTP
+		if !set["https"] {
+			s.https = false
+		}
+	}
+	if set["https"] {
+		s.https = cli.https
+		if !set["plain-http"] {
+			s.plainHTTP = false
+		}
+	}
+	if set["insecure"] {
+		s.insecure = cli.insecure
+	}
+	if set["no-harbor"] {
+		s.noHarbor = cli.noHarbor
+	}
+	v, c := &s.verify, cli.verify
+	if set["sigstore-root"] {
+		v.trustedRoot, v.rootFrom = c.trustedRoot, c.rootFrom
+	}
+	if set["key"] {
+		v.signer.Keys, v.keysFrom = c.signer.Keys, c.keysFrom
+	}
+	if set["insecure-ignore-tlog"] {
+		v.signer.InsecureIgnoreTlog = c.signer.InsecureIgnoreTlog
+	}
+	if set["certificate-identity"] || set["certificate-identity-regexp"] ||
+		set["certificate-oidc-issuer"] || set["certificate-oidc-issuer-regexp"] {
+		v.signer.CertificateIdentity, v.signer.CertificateIdentityRegexp = c.signer.CertificateIdentity, c.signer.CertificateIdentityRegexp
+		v.signer.CertificateOIDCIssuer, v.signer.CertificateOIDCIssuerRegexp = c.signer.CertificateOIDCIssuer, c.signer.CertificateOIDCIssuerRegexp
+		v.identityFrom = c.identityFrom
+	}
+	for _, f := range []string{"sigstore-root", "key", "insecure-ignore-tlog", "certificate-identity",
+		"certificate-identity-regexp", "certificate-oidc-issuer", "certificate-oidc-issuer-regexp"} {
+		if set[f] {
+			// Verification flags turn verification on.
+			v.disabled = false
+		}
+	}
+	if set["no-verify"] {
+		v.disabled = c.disabled
+	}
+	if v.disabled {
+		v.policies = nil
+	}
+	return s
+}
+
+// connect connects to the registry of s and returns the UI options for it.
+func connect(ctx context.Context, s settings) (ui.Options, error) {
+	verifier, err := newVerifier(s.verify)
 	if err != nil {
 		return ui.Options{}, err
 	}
 
-	host, repo, ref := parseTarget(fs.Arg(0))
-	plain := *plainHTTP || (oci.IsLoopbackHost(host) && !*forceHTTPS)
-
+	host, repo, ref := config.ParseTarget(s.target)
+	plain := s.plainHTTP || (oci.IsLoopbackHost(host) && !s.https)
 	client, err := oci.New(host, oci.Options{
 		PlainHTTP: plain,
-		Insecure:  *insecure,
+		Insecure:  s.insecure,
 		UserAgent: "beagle/" + version,
 	})
 	if err != nil {
 		return ui.Options{}, err
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
 	if err := client.Ping(ctx); err != nil {
 		if oci.IsUnauthorized(err) {
 			return ui.Options{}, fmt.Errorf("%s requires authentication, run 'docker login %s' (or 'oras login') first: %w", host, host, err)
@@ -123,10 +352,9 @@ func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
 	}
 
 	var hc *harbor.Client
-	if !*noHarbor {
+	if !s.noHarbor {
 		hc = detectHarbor(ctx, client)
 	}
-
 	return ui.Options{
 		Client:     client,
 		Harbor:     hc,
@@ -135,62 +363,103 @@ func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
 		Version:    version,
 		Repository: repo,
 		Reference:  ref,
+		Context:    s.context,
 	}, nil
-}
-
-// keyFiles collects repeated --key flags.
-type keyFiles []string
-
-func (k *keyFiles) String() string     { return strings.Join(*k, ",") }
-func (k *keyFiles) Set(v string) error { *k = append(*k, v); return nil }
-
-// verifyFlags are the flags that set up signature verification.
-type verifyFlags struct {
-	disabled                 bool
-	trustedRoot              string
-	keys                     keyFiles
-	ignoreTlog               bool
-	identity, identityRegexp string
-	issuer, issuerRegexp     string
-}
-
-func (f verifyFlags) identitySet() bool {
-	return f.identity != "" || f.identityRegexp != "" || f.issuer != "" || f.issuerRegexp != ""
 }
 
 // newVerifier sets up cosign signature verification: against the Sigstore
 // public-good instance by default or a trusted_root.json if given, plus
-// public keys for key-signed signatures and an expected signer for keyless
-// ones; or not at all.
-func newVerifier(f verifyFlags) (*sigverify.Verifier, error) {
-	if f.disabled {
-		if f.trustedRoot != "" || len(f.keys) > 0 || f.ignoreTlog || f.identitySet() {
-			return nil, errors.New("--no-verify excludes the other verification flags")
-		}
+// public keys for key-signed signatures, an expected signer for keyless ones
+// and policies for some repositories; or not at all.
+func newVerifier(s verifySettings) (*sigverify.Verifier, error) {
+	if s.disabled {
 		return nil, nil
 	}
+	opts, err := signerOptions(s.signer, s.keysFrom, s.identityFrom)
+	if err != nil {
+		return nil, err
+	}
+	for i, p := range s.policies {
+		in := fmt.Sprintf("%spolicy %d: ", s.policiesFrom, i+1)
+		popts, err := signerOptions(p.Signer, in+"keys", in+"certificate identity")
+		if err != nil {
+			return nil, err
+		}
+		var patterns []*regexp.Regexp
+		for _, r := range p.Repositories {
+			re, err := config.Pattern(r)
+			if err != nil {
+				return nil, fmt.Errorf("%s%w", in, err)
+			}
+			patterns = append(patterns, re)
+		}
+		match := func(repo string) bool {
+			return slices.ContainsFunc(patterns, func(re *regexp.Regexp) bool { return re.MatchString(repo) })
+		}
+		opts = append(opts, sigverify.WithRepositoryPolicy(match, popts...))
+	}
+	if s.trustedRoot != "" {
+		v, err := sigverify.NewFromFile(s.trustedRoot, opts...)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", s.rootFrom, err)
+		}
+		return v, nil
+	}
+	return sigverify.NewPublicGood(opts...), nil
+}
+
+// signerOptions turns the keys and identity of a signer into verifier
+// options; keysFrom and identityFrom say where they come from in errors.
+func signerOptions(s config.Signer, keysFrom, identityFrom string) ([]sigverify.Option, error) {
 	var opts []sigverify.Option
-	for _, path := range f.keys {
+	for _, path := range s.Keys {
 		k, err := sigverify.LoadKey(path)
 		if err != nil {
-			return nil, fmt.Errorf("--key: %w", err)
+			return nil, fmt.Errorf("%s: %w", keysFrom, err)
 		}
 		opts = append(opts, sigverify.WithKeys(k))
 	}
-	if f.ignoreTlog {
+	if s.InsecureIgnoreTlog {
 		opts = append(opts, sigverify.WithoutTlogForKeys())
 	}
-	if f.identitySet() {
-		id, err := sigverify.NewIdentity(f.identity, f.identityRegexp, f.issuer, f.issuerRegexp)
+	if s.IdentitySet() {
+		id, err := sigverify.NewIdentity(s.CertificateIdentity, s.CertificateIdentityRegexp,
+			s.CertificateOIDCIssuer, s.CertificateOIDCIssuerRegexp)
 		if err != nil {
-			return nil, fmt.Errorf("--certificate-identity(-regexp) and --certificate-oidc-issuer(-regexp): %w", err)
+			return nil, fmt.Errorf("%s: %w", identityFrom, err)
 		}
 		opts = append(opts, sigverify.WithIdentity(id))
 	}
-	if f.trustedRoot != "" {
-		return sigverify.NewFromFile(f.trustedRoot, opts...)
+	return opts, nil
+}
+
+// describeVerification sums up how a context verifies signatures, without
+// loading keys or trusted roots.
+func describeVerification(c *config.Context) string {
+	if c.NoVerify {
+		return "off"
 	}
-	return sigverify.NewPublicGood(opts...), nil
+	parts := []string{"Sigstore public good"}
+	if c.SigstoreRoot != "" {
+		parts[0] = filepath.Base(c.SigstoreRoot)
+	}
+	for _, k := range c.Keys {
+		parts = append(parts, "key "+filepath.Base(k))
+	}
+	switch {
+	case c.CertificateIdentity != "":
+		parts = append(parts, "signer "+c.CertificateIdentity)
+	case c.CertificateIdentityRegexp != "":
+		parts = append(parts, "signer ~"+c.CertificateIdentityRegexp)
+	}
+	switch n := len(c.Policies); n {
+	case 0:
+	case 1:
+		parts = append(parts, "1 repository policy")
+	default:
+		parts = append(parts, fmt.Sprintf("%d repository policies", n))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // selectProvider picks the vendor API that adds push/pull times and scan
@@ -221,21 +490,4 @@ func detectHarbor(ctx context.Context, client *oci.Client) *harbor.Client {
 	}
 	hc.UserAgent = "beagle/" + version
 	return hc
-}
-
-// parseTarget splits "host/repo:tag" into its parts. The repository and
-// reference are optional.
-func parseTarget(s string) (host, repo, ref string) {
-	s = strings.TrimPrefix(strings.TrimPrefix(s, "https://"), "http://")
-	host, rest, _ := strings.Cut(s, "/")
-	if rest == "" {
-		return host, "", ""
-	}
-	if i := strings.Index(rest, "@"); i >= 0 {
-		return host, rest[:i], rest[i+1:]
-	}
-	if i := strings.LastIndex(rest, ":"); i > strings.LastIndex(rest, "/") {
-		return host, rest[:i], rest[i+1:]
-	}
-	return host, rest, ""
 }

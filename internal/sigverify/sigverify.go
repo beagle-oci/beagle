@@ -153,6 +153,7 @@ type Verifier struct {
 	keys       []Key
 	ignoreTlog bool
 	identity   *Identity
+	policies   []*repositoryPolicy
 
 	mu           sync.Mutex
 	material     root.TrustedMaterial
@@ -214,6 +215,22 @@ func WithIdentity(id Identity) Option {
 	return func(v *Verifier) { v.identity = &id }
 }
 
+// repositoryPolicy is a verifier of its own for some repositories.
+type repositoryPolicy struct {
+	match    func(repo string) bool
+	opts     []Option
+	verifier *Verifier
+}
+
+// WithRepositoryPolicy verifies the repositories match accepts with their
+// own keys and signer, given by opts, instead of the verifier's. The trusted
+// root stays the same. The first matching policy wins.
+func WithRepositoryPolicy(match func(repo string) bool, opts ...Option) Option {
+	return func(v *Verifier) {
+		v.policies = append(v.policies, &repositoryPolicy{match: match, opts: opts})
+	}
+}
+
 // New verifies against the given trusted material.
 func New(material root.TrustedMaterial, opts ...Option) *Verifier {
 	return newVerifier("custom trusted root", func() (root.TrustedMaterial, error) { return material, nil }, opts)
@@ -245,6 +262,30 @@ func newVerifier(source string, load func() (root.TrustedMaterial, error), opts 
 	for _, o := range opts {
 		o(v)
 	}
+	for _, p := range v.policies {
+		// Policies share the trusted root, loaded once by v.
+		p.verifier = newVerifier(source, v.sharedMaterial, p.opts)
+		p.verifier.now = func() time.Time { return v.now() }
+	}
+	return v
+}
+
+// sharedMaterial loads the trusted root for the verifiers of repository
+// policies.
+func (v *Verifier) sharedMaterial() (root.TrustedMaterial, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.trustedMaterial()
+}
+
+// forRepository returns the verifier for repo: that of the first matching
+// repository policy, or v.
+func (v *Verifier) forRepository(repo string) *Verifier {
+	for _, p := range v.policies {
+		if p.match(repo) {
+			return p.verifier
+		}
+	}
 	return v
 }
 
@@ -261,6 +302,13 @@ func (v *Verifier) Source() string {
 	}
 	if v.identity != nil {
 		src += ", signer " + v.identity.String()
+	}
+	switch n := len(v.policies); n {
+	case 0:
+	case 1:
+		src += ", 1 repository policy"
+	default:
+		src += fmt.Sprintf(", %d repository policies", n)
 	}
 	return src
 }

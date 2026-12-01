@@ -6,7 +6,8 @@ import (
 	"github.com/beagle-oci/beagle/internal/oci"
 )
 
-// Palette, loosely following k9s' default skin.
+// Palette, loosely following k9s' default skin. A skin in the config file
+// replaces colors by role (see skinColors).
 var (
 	colorFrame     = lipgloss.Color("33")  // dodger blue
 	colorTitle     = lipgloss.Color("51")  // aqua
@@ -28,27 +29,57 @@ var (
 	colorPrompt    = lipgloss.Color("51")
 )
 
+// skinColors maps the roles of config.SkinRoles to the palette.
+var skinColors = map[string]*lipgloss.Color{
+	"frame": &colorFrame, "title": &colorTitle, "subject": &colorSubject, "counter": &colorCounter,
+	"logo": &colorLogo, "label": &colorLabel, "value": &colorValue, "key": &colorKey,
+	"hint": &colorHintDesc, "muted": &colorMuted, "selection": &colorSelectBg, "selection-text": &colorSelectFg,
+	"crumb": &colorCrumbBg, "crumb-current": &colorCrumbLast, "error": &colorError, "info": &colorInfo,
+	"warn": &colorWarn, "prompt": &colorPrompt,
+}
+
+// applySkin sets the colors of a skin and rebuilds the styles. Unknown
+// roles are ignored; the config package checks them.
+func applySkin(skin map[string]string) {
+	for role, color := range skin {
+		if c, ok := skinColors[role]; ok {
+			*c = lipgloss.Color(color)
+		}
+	}
+	buildStyles()
+}
+
 var (
-	styleFrame       = lipgloss.NewStyle().Foreground(colorFrame)
-	styleTitle       = lipgloss.NewStyle().Foreground(colorTitle).Bold(true)
-	styleSubject     = lipgloss.NewStyle().Foreground(colorSubject).Bold(true)
-	styleCounter     = lipgloss.NewStyle().Foreground(colorCounter).Bold(true)
-	styleLogo        = lipgloss.NewStyle().Foreground(colorLogo).Bold(true)
-	styleLabel       = lipgloss.NewStyle().Foreground(colorLabel).Bold(true)
-	styleValue       = lipgloss.NewStyle().Foreground(colorValue)
-	styleKey         = lipgloss.NewStyle().Foreground(colorKey).Bold(true)
-	styleHintDesc    = lipgloss.NewStyle().Foreground(colorHintDesc)
-	styleMuted       = lipgloss.NewStyle().Foreground(colorMuted)
-	styleTableHeader = lipgloss.NewStyle().Foreground(colorValue).Bold(true)
-	styleSelected    = lipgloss.NewStyle().Background(colorSelectBg).Foreground(colorSelectFg).Bold(true)
-	styleCrumb       = lipgloss.NewStyle().Background(colorCrumbBg).Foreground(colorSelectFg).Bold(true).Padding(0, 1)
-	styleCrumbLast   = lipgloss.NewStyle().Background(colorCrumbLast).Foreground(colorSelectFg).Bold(true).Padding(0, 1)
-	styleError       = lipgloss.NewStyle().Foreground(colorError).Bold(true)
-	styleInfo        = lipgloss.NewStyle().Foreground(colorInfo)
-	styleWarn        = lipgloss.NewStyle().Foreground(colorWarn)
-	stylePrompt      = lipgloss.NewStyle().Foreground(colorPrompt).Bold(true)
-	styleRow         = lipgloss.NewStyle().Foreground(colorValue)
+	styleFrame, styleTitle, styleSubject, styleCounter, styleLogo, styleLabel, styleValue  lipgloss.Style
+	styleKey, styleHintDesc, styleMuted, styleTableHeader, styleSelected, styleCrumb       lipgloss.Style
+	styleCrumbLast, styleError, styleInfo, styleWarn, stylePrompt, styleRow, styleCritical lipgloss.Style
 )
+
+func init() { buildStyles() }
+
+// buildStyles derives the styles from the palette.
+func buildStyles() {
+	styleFrame = lipgloss.NewStyle().Foreground(colorFrame)
+	styleTitle = lipgloss.NewStyle().Foreground(colorTitle).Bold(true)
+	styleSubject = lipgloss.NewStyle().Foreground(colorSubject).Bold(true)
+	styleCounter = lipgloss.NewStyle().Foreground(colorCounter).Bold(true)
+	styleLogo = lipgloss.NewStyle().Foreground(colorLogo).Bold(true)
+	styleLabel = lipgloss.NewStyle().Foreground(colorLabel).Bold(true)
+	styleValue = lipgloss.NewStyle().Foreground(colorValue)
+	styleKey = lipgloss.NewStyle().Foreground(colorKey).Bold(true)
+	styleHintDesc = lipgloss.NewStyle().Foreground(colorHintDesc)
+	styleMuted = lipgloss.NewStyle().Foreground(colorMuted)
+	styleTableHeader = lipgloss.NewStyle().Foreground(colorValue).Bold(true)
+	styleSelected = lipgloss.NewStyle().Background(colorSelectBg).Foreground(colorSelectFg).Bold(true)
+	styleCrumb = lipgloss.NewStyle().Background(colorCrumbBg).Foreground(colorSelectFg).Bold(true).Padding(0, 1)
+	styleCrumbLast = lipgloss.NewStyle().Background(colorCrumbLast).Foreground(colorSelectFg).Bold(true).Padding(0, 1)
+	styleError = lipgloss.NewStyle().Foreground(colorError).Bold(true)
+	styleInfo = lipgloss.NewStyle().Foreground(colorInfo)
+	styleWarn = lipgloss.NewStyle().Foreground(colorWarn)
+	stylePrompt = lipgloss.NewStyle().Foreground(colorPrompt).Bold(true)
+	styleRow = lipgloss.NewStyle().Foreground(colorValue)
+	styleCritical = lipgloss.NewStyle().Foreground(colorError).Bold(true)
+}
 
 // kindStyle colors table rows by what they contain, the way k9s colors
 // rows by resource status.

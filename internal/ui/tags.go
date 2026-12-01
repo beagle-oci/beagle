@@ -237,10 +237,9 @@ func newTagsView(repo string) *tagsView {
 }
 
 var (
-	styleSigned   = lipgloss.NewStyle().Foreground(lipgloss.Color("114")).Bold(true)
-	styleCritical = lipgloss.NewStyle().Foreground(colorError).Bold(true)
-	styleHigh     = lipgloss.NewStyle().Foreground(lipgloss.Color("208")).Bold(true)
-	styleClean    = lipgloss.NewStyle().Foreground(lipgloss.Color("114"))
+	styleSigned = lipgloss.NewStyle().Foreground(lipgloss.Color("114")).Bold(true)
+	styleHigh   = lipgloss.NewStyle().Foreground(lipgloss.Color("208")).Bold(true)
+	styleClean  = lipgloss.NewStyle().Foreground(lipgloss.Color("114"))
 )
 
 // setColumns picks the columns: push/pull times and vulnerabilities only when

@@ -3,10 +3,14 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"path/filepath"
 	"strings"
+	"text/template"
 	"time"
 
 	"github.com/opencontainers/go-digest"
+
+	"github.com/beagle-oci/beagle/internal/config"
 )
 
 // Demo documents for the content viewer: what syft, Trivy, GitHub Actions,
@@ -301,4 +305,76 @@ func csafVEX(name string, release digest.Digest) string {
 					"details": "demo/app never passes explicit GF(2^m) curve parameters to openssl.", "product_ids": []string{"app-0.9.0"}}}},
 		},
 	}))
+}
+
+// demoConfig is a beagle config with contexts for the demo registry.
+const demoConfig = `# Written by make seed: contexts for the demo registry. In beagle, :ctx
+# lists them and :ctx <name> switches.
+current-context: demo
+contexts:
+  # Trusts what release@beagle.example signed: demo/docs:latest, signed by
+  # someone else, shows up as untrusted.
+  - name: demo
+    registry: {{.Host}}/{{.Prefix}}/app{{.PlainHTTP}}
+    sigstore-root: {{.Root}}
+    keys: [{{.Key}}]
+    certificate-identity: release@beagle.example
+    certificate-oidc-issuer: https://accounts.beagle.example
+  # The same, but the docs team signs its own repository.
+  - name: demo-docs-team
+    registry: {{.Host}}/{{.Prefix}}/docs{{.PlainHTTP}}
+    sigstore-root: {{.Root}}
+    keys: [{{.Key}}]
+    certificate-identity: release@beagle.example
+    certificate-oidc-issuer: https://accounts.beagle.example
+    policies:
+      - repositories: [{{.Prefix}}/docs]
+        certificate-identity: intern@beagle.example
+        certificate-oidc-issuer: https://accounts.beagle.example
+  - name: demo-unverified
+    registry: {{.Host}}/{{.Prefix}}/app{{.PlainHTTP}}
+    no-verify: true
+aliases:
+  app: open {{.Prefix}}/app:v1.0.0
+  rc: open {{.Prefix}}/app:v1.1.0-rc.1
+`
+
+// writeDemoConfig writes demoConfig with paths relative to the config file
+// and checks that beagle reads it.
+func writeDemoConfig(path string, s *seeder, trustedRoot, publicKey string) error {
+	rel := func(p string) (string, error) {
+		dir, err := filepath.Abs(filepath.Dir(path))
+		if err != nil {
+			return "", err
+		}
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Rel(dir, abs)
+	}
+	root, err := rel(trustedRoot)
+	if err != nil {
+		return err
+	}
+	key, err := rel(publicKey)
+	if err != nil {
+		return err
+	}
+	plain := ""
+	if s.plainHTTP {
+		plain = "\n    plain-http: true"
+	}
+	var b strings.Builder
+	err = template.Must(template.New("config").Parse(demoConfig)).Execute(&b, map[string]string{
+		"Host": s.host, "Prefix": s.prefix, "Root": root, "Key": key, "PlainHTTP": plain,
+	})
+	if err != nil {
+		return err
+	}
+	if err := writeFile(path, []byte(b.String())); err != nil {
+		return err
+	}
+	_, err = config.Load(path, true)
+	return err
 }

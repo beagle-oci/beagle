@@ -56,6 +56,8 @@ legacy cosign tags.
   pull counts, public/private, proxy cache projects), no admin rights needed
 - Uses your Docker credentials (`docker login`, `oras login`, credential helpers)
 - k9s-style navigation: `:` commands, `/` filter, breadcrumbs, `esc` to go back
+- Contexts in a config file like kubeconfig (`:ctx`), with signature policies per
+  repository, command aliases and color skins
 
 ## Install
 
@@ -117,10 +119,13 @@ gh attestation verify beagle_linux_amd64.tar.gz --repo beagle-oci/beagle
 
 ```sh
 beagle <registry>[/<repository>[:<tag>|@<digest>]]
+beagle --context <name> [<repository>[:<tag>|@<digest>]]
+beagle                                    # the current-context of the config file
 
 beagle ghcr.io/oras-project/oras          # start in the tag list of a repository
 beagle harbor.example.com                 # Harbor: start in the project list
 beagle localhost:5050/demo/app:v1.0.0     # open a manifest directly
+beagle --context prod library/nginx       # a repository in the registry of a context
 ```
 
 | Flag           | Description                                           |
@@ -135,10 +140,64 @@ beagle localhost:5050/demo/app:v1.0.0     # open a manifest directly
 | `--insecure-ignore-tlog` | Accept key-signed signatures that are not in a transparency log |
 | `--certificate-identity <id>` / `--certificate-identity-regexp <re>` | Trust keyless signatures only from this signer (email or URI) |
 | `--certificate-oidc-issuer <url>` / `--certificate-oidc-issuer-regexp <re>` | ... and only from this OIDC issuer |
+| `--config <file>` | Read contexts, aliases and skin from this file (default `~/.config/beagle/config.yaml`) |
+| `--context <name>` | Use this context of the config file             |
 | `--version`    | Print the version                                     |
 
 Many registries (Docker Hub, GHCR, …) do not expose the catalog API. In that
 case start beagle with a repository or use `:repo <name>`.
+
+### Config file and contexts
+
+Like kubeconfig contexts, a context stores a registry together with the
+settings to use it, so you don't repeat flags. beagle reads
+`~/.config/beagle/config.yaml` (or `$XDG_CONFIG_HOME/beagle/config.yaml`),
+the file in `$BEAGLE_CONFIG` or the one given with `--config`. It only reads
+the file and never writes to it.
+
+```yaml
+current-context: prod             # what beagle starts with without arguments
+contexts:
+  - name: prod
+    registry: harbor.example.com  # like the argument: may name a repository and tag
+    certificate-identity-regexp: ^https://github.com/my-org/
+    certificate-oidc-issuer: https://token.actions.githubusercontent.com
+    policies:                     # other signers for some repositories
+      - repositories: ["library/*", "team-a/**"]
+        keys: [~/keys/team-a.pub]
+  - name: ghcr
+    registry: ghcr.io/my-org/my-app
+  - name: local
+    registry: localhost:5050/demo/app
+    sigstore-root: trusted_root.json   # relative to the config file
+    no-harbor: true
+aliases:
+  app: open demo/app:v1.0.0       # :app
+  pr: ctx prod                    # :pr
+skin:
+  value: "#1e1e1e"                # e.g. for a light terminal
+```
+
+The settings of a context are named like the flags: `plain-http`, `https`,
+`insecure`, `no-harbor`, `no-verify`, `sigstore-root`, `keys` (a list, like
+repeated `--key`), `insecure-ignore-tlog` and the four `certificate-...`
+settings. Flags on the command line override the context. A registry given
+as argument takes the settings of the first context for that registry, so
+`beagle harbor.example.com/library/nginx` also uses `prod` above.
+
+`policies` trust other signers for the repositories they match (`*` within a
+path segment, `**` across segments): a matching policy's keys and identity
+replace those of the context; the first match wins. The trusted root stays
+that of the context.
+
+In beagle, `:ctx` lists the contexts and `enter` (or `:ctx <name>`) switches:
+beagle connects with that context's own settings and starts over in its
+registry. Aliases name commands; they take arguments (`:app` above, or an
+alias `r: repo` used as `:r demo/app`) but cannot replace built-in commands.
+A skin sets colors by role: `frame`, `title`, `subject`, `counter`, `logo`,
+`label`, `value`, `key`, `hint`, `muted`, `selection`, `selection-text`,
+`crumb`, `crumb-current`, `error`, `info`, `warn`, `prompt`; colors are ANSI
+numbers (`0`-`255`) or `#rrggbb`.
 
 ### Tag columns
 
@@ -187,8 +246,9 @@ beagle --certificate-identity-regexp '^https://github.com/my-org/' \
        ghcr.io/my-org/my-app
 ```
 
-The identity applies to every repository in the session; key-signed
-signatures are trusted by their key. The manifest view of an image, a Helm
+The identity applies to every repository in the session unless a
+[context](#config-file-and-contexts) sets policies for some repositories;
+key-signed signatures are trusted by their key. The manifest view of an image, a Helm
 chart or any other artifact shows who
 signed it (email, CI workflow or key, OIDC issuer, source repository and commit)
 and when it was logged; the referrer tree has a `VERIFIED` column for every
@@ -271,6 +331,7 @@ users, so the header may show "version hidden".
 | `:repo <name>`                | Open a repository               |
 | `:open <repo:tag\|repo@digest>` | Open a manifest              |
 | `:referrers <ref>`            | Referrer tree of a manifest     |
+| `:ctx [name]`                 | List the contexts, or switch to one |
 | `:time [age\|timestamp]`      | Switch the time format (toggles without argument) |
 | `:q`                          | Quit                            |
 
@@ -279,7 +340,7 @@ users, so the header may show "version hidden".
 ```sh
 make registry      # terminal 1: in-memory registry with referrers API on :5050
 make seed          # terminal 2: push demo images, signatures, SBOMs, reports, charts
-make run-demo      # open demo/app on localhost:5050, trusting the demo signatures
+make run-demo      # open demo/app on localhost:5050 with the demo contexts (try :ctx)
 make run           # start beagle against localhost:5050 (public-good trust root)
 
 make registry-noreferrers                 # registry without referrers API on :5051
@@ -293,8 +354,13 @@ The demo signatures come from a virtual Sigstore instance; `make seed` writes
 its trust root to `bin/demo-trusted-root.json`. `v0.9.0` carries a signature
 from another instance and shows up as invalid. `demo/chart:0.2.0` is signed
 with a key; `make seed` writes its public key to `bin/demo-cosign.pub`.
-`make run-demo` expects `release@beagle.example` as signer, so
-`demo/docs:latest`, signed by someone else, shows up as untrusted.
+
+`make seed` also writes `bin/demo-config.yaml` with contexts for the demo,
+which `make run-demo` uses. Its context `demo` expects
+`release@beagle.example` as signer, so `demo/docs:latest`, signed by someone
+else, shows up as untrusted; `demo-docs-team` has a policy that trusts the
+docs signer for `demo/docs`, and `demo-unverified` does not verify at all.
+`:app` and `:rc` are aliases for the demo images.
 
 For the content viewer, `demo/app:v1.0.0` carries an SPDX SBOM, a signed SLSA
 v1 attestation, a signed CycloneDX SBOM with vulnerabilities, an OpenVEX
@@ -315,15 +381,14 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
 
 ## Roadmap
 
-1. Signature verification: cosign (keyless, `--key`, expected signer) is done;
-   next are Notation (trust policy and store) and expected signers per
-   repository (with the config file, item 3)
+1. Signature verification: cosign (keyless, `--key`, expected signer, policies
+   per repository) is done; next is Notation (trust policy and store)
 2. SBOM, attestation and vulnerability report viewer (`v`): done for SPDX,
    CycloneDX (SBOM, vulnerabilities and VEX), SLSA provenance, SARIF, Trivy
    JSON, OpenVEX and CSAF; next is applying VEX statements to the findings of
    a scan report
 3. Config file with registry contexts like kubeconfig (`:ctx`), per-registry
-   settings, skins and aliases
+   settings, signature policies per repository, skins and aliases: done
 4. Compare two tags (layers, config, platforms, signatures)
 5. Helm chart view (`Chart.yaml`, `values.yaml`, dependencies)
 6. Copy ready-to-use commands (`docker pull`, `helm pull oci://…`,

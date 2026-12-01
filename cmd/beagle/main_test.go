@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -10,35 +11,25 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beagle-oci/beagle/internal/config"
 	"github.com/beagle-oci/beagle/internal/oci"
 	"github.com/beagle-oci/beagle/internal/oci/ocitest"
 	"github.com/beagle-oci/beagle/internal/sigverify/sigtest"
 	"github.com/beagle-oci/beagle/internal/ui"
 )
 
-func TestParseTarget(t *testing.T) {
-	tests := []struct {
-		in, host, repo, ref string
-	}{
-		{"localhost:5000", "localhost:5000", "", ""},
-		{"https://ghcr.io/", "ghcr.io", "", ""},
-		{"ghcr.io/oras-project/oras", "ghcr.io", "oras-project/oras", ""},
-		{"ghcr.io/oras-project/oras:v1.2.0", "ghcr.io", "oras-project/oras", "v1.2.0"},
-		{"localhost:5000/demo/app@sha256:abc", "localhost:5000", "demo/app", "sha256:abc"},
-		{"docker.io/library/nginx:1.27", "docker.io", "library/nginx", "1.27"},
-	}
-	for _, tt := range tests {
-		host, repo, ref := parseTarget(tt.in)
-		if host != tt.host || repo != tt.repo || ref != tt.ref {
-			t.Errorf("parseTarget(%q) = %q, %q, %q; want %q, %q, %q", tt.in, host, repo, ref, tt.host, tt.repo, tt.ref)
-		}
-	}
-}
-
-// isolate keeps tests away from the developer's Docker credentials.
+// isolate keeps tests away from the developer's Docker credentials and
+// beagle config.
 func isolate(t *testing.T) {
 	t.Helper()
 	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	isolateConfig(t)
+}
+
+func isolateConfig(t *testing.T) {
+	t.Helper()
+	t.Setenv(config.EnvVar, "")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 }
 
 func runSetup(t *testing.T, args ...string) (ui.Options, string, string, error) {
@@ -165,6 +156,7 @@ func TestSetupWithCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DOCKER_CONFIG", dir)
+	isolateConfig(t)
 
 	opts, _, _, err := runSetup(t, host+"/demo/app")
 	if err != nil {
@@ -257,5 +249,209 @@ func TestSetupVerification(t *testing.T) {
 	}
 	if _, _, _, err := runSetup(t, "--no-verify", "--certificate-identity", "a", "--certificate-oidc-issuer", "b", host); err == nil {
 		t.Error("--no-verify with an identity should fail")
+	}
+}
+
+// writeConfig writes a config file and the trusted root and key it names.
+func writeConfig(t *testing.T, content string) string {
+	t.Helper()
+	dir := t.TempDir()
+	s, err := sigtest.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootJSON, err := s.TrustedRootJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kp, err := sigtest.NewKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"trusted_root.json": rootJSON, "cosign.pub": kp.PublicPEM, "config.yaml": []byte(content)} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return filepath.Join(dir, "config.yaml")
+}
+
+func TestSetupContexts(t *testing.T) {
+	isolate(t)
+	plain := ocitest.New()
+	ocitest.Seed(plain)
+	one := plain.Start(t)
+	hr := ocitest.New()
+	hr.Harbor = &ocitest.HarborAPI{Version: "v2.12.2"}
+	ocitest.Seed(hr)
+	two := hr.Start(t)
+
+	path := writeConfig(t, fmt.Sprintf(`
+current-context: one
+contexts:
+  - name: one
+    registry: %s/demo/app:v1.0.0
+    no-verify: true
+  - name: two
+    registry: %s
+    no-harbor: true
+    sigstore-root: trusted_root.json
+    keys: [cosign.pub]
+    policies:
+      - repositories: ["demo/*"]
+        certificate-identity: release@example.com
+        certificate-oidc-issuer: https://issuer.example.com
+aliases:
+  app: open demo/app:v1.0.0
+skin:
+  value: "#1e1e1e"
+`, one, two))
+
+	opts, _, _, err := runSetup(t, "--config", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.Context != "one" || opts.Repository != "demo/app" || opts.Reference != "v1.0.0" || opts.Verifier != nil {
+		t.Fatalf("current context: %+v", opts)
+	}
+	if opts.ConfigPath != path || opts.Aliases["app"] != "open demo/app:v1.0.0" || opts.Skin["value"] != "#1e1e1e" {
+		t.Errorf("config passed on: %q %v %v", opts.ConfigPath, opts.Aliases, opts.Skin)
+	}
+	want := []ui.ContextInfo{
+		{Name: "one", Registry: one + "/demo/app:v1.0.0", Signatures: "off"},
+		{Name: "two", Registry: two, Signatures: "trusted_root.json, key cosign.pub, 1 repository policy"},
+	}
+	if fmt.Sprint(opts.Contexts) != fmt.Sprint(want) {
+		t.Errorf("contexts %+v", opts.Contexts)
+	}
+
+	t.Setenv(config.EnvVar, path)
+	opts, _, _, err = runSetup(t, "--context", "two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.Context != "two" || opts.Harbor != nil || opts.Repository != "" ||
+		opts.Verifier.Source() != "trusted_root.json, key cosign.pub, 1 repository policy" {
+		t.Fatalf("context two: %+v %q", opts, opts.Verifier.Source())
+	}
+	for _, arg := range []string{"demo/app:v1", two + "/demo/app:v1"} {
+		opts, _, _, err = runSetup(t, "--context", "two", arg)
+		if err != nil || opts.Repository != "demo/app" || opts.Reference != "v1" {
+			t.Errorf("--context two %s: %v %q %q", arg, err, opts.Repository, opts.Reference)
+		}
+	}
+
+	// A registry argument takes the settings of its context.
+	opts, _, _, err = runSetup(t, two)
+	if err != nil || opts.Context != "two" || opts.Harbor != nil {
+		t.Fatalf("registry of context two: %v %+v", err, opts)
+	}
+	opts, _, _, err = runSetup(t, one)
+	if err != nil || opts.Context != "one" || opts.Repository != "demo/app" || opts.Reference != "v1.0.0" {
+		t.Fatalf("registry of context one keeps its start: %v %+v", err, opts)
+	}
+	opts, _, _, err = runSetup(t, one+"/other")
+	if err != nil || opts.Repository != "other" || opts.Reference != "" {
+		t.Fatalf("a repository argument wins: %v %+v", err, opts)
+	}
+
+	// Flags override the context.
+	keyPath := filepath.Join(filepath.Dir(path), "cosign.pub")
+	opts, _, _, err = runSetup(t, "--context", "one", "--key", keyPath)
+	if err != nil || opts.Verifier == nil || opts.Verifier.Source() != "Sigstore public good, key cosign.pub" {
+		t.Fatalf("--key turns verification on: %v", err)
+	}
+	opts, _, _, err = runSetup(t, "--context", "two", "--no-verify")
+	if err != nil || opts.Verifier != nil {
+		t.Fatalf("--no-verify: %v", err)
+	}
+	opts, _, _, err = runSetup(t, "--context", "two", "--no-harbor=false",
+		"--certificate-identity", "ci@example.com", "--certificate-oidc-issuer", "https://ci.example.com")
+	if err != nil || opts.Harbor == nil || !strings.Contains(opts.Verifier.Source(), "signer ci@example.com (https://ci.example.com)") {
+		t.Fatalf("identity and Harbor flags: %v %+v", err, opts)
+	}
+
+	// :ctx connects with the context's own settings.
+	opts, _, _, err = runSetup(t, "--context", "one", "--key", keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	switched, err := opts.Switch(context.Background(), "two")
+	if err != nil || switched.Context != "two" || switched.Harbor != nil || switched.Verifier == nil {
+		t.Fatalf("switch: %v %+v", err, switched)
+	}
+	if _, err := opts.Switch(context.Background(), "nope"); err == nil {
+		t.Error("switching to an unknown context")
+	}
+}
+
+func TestSetupContextErrors(t *testing.T) {
+	isolate(t)
+	host := ocitest.New().Start(t)
+	for _, c := range []struct {
+		config string
+		args   []string
+		want   string
+	}{
+		{"", []string{"--context", "x"}, `unknown context "x": no config file`},
+		{"aliases: {a: repos}", []string{"--context", "x"}, "defines none"},
+		{"contexts: [{name: a, registry: r}, {name: b, registry: s}]", []string{"--context", "x"}, `unknown context "x", known are a, b`},
+		{"contexts: [{name: a}]", []string{host}, `context "a": no registry`},
+		{"", []string{"a", "b"}, "expected one registry argument, got 2"},
+		{"contexts: [{name: a, registry: r}]", nil, "expected a registry argument, --context or a current-context in "},
+		{fmt.Sprintf("contexts: [{name: a, registry: %s, keys: [missing.pub]}]", host), []string{host}, `context "a": keys: `},
+		{fmt.Sprintf("contexts: [{name: a, registry: %s, sigstore-root: missing.json}]", host), []string{host}, `context "a": sigstore-root: `},
+		{fmt.Sprintf("contexts: [{name: a, registry: %s, certificate-identity: x}]", host), []string{host}, `context "a": certificate-identity(-regexp)`},
+		{fmt.Sprintf("contexts: [{name: a, registry: %s, policies: [{repositories: [r], keys: [missing.pub]}]}]", host), []string{host}, `context "a": policy 1: keys: `},
+		{fmt.Sprintf("contexts: [{name: a, registry: %s, policies: [{repositories: [r], certificate-identity: x}]}]", host), []string{host}, `context "a": policy 1: certificate identity: `},
+	} {
+		args := c.args
+		if c.config != "" {
+			args = append([]string{"--config", writeConfig(t, c.config)}, args...)
+		}
+		if _, _, _, err := runSetup(t, args...); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s %v: %v, want %q", c.config, c.args, err, c.want)
+		}
+	}
+	if _, _, _, err := runSetup(t, "--config", filepath.Join(t.TempDir(), "missing.yaml"), host); err == nil {
+		t.Error("a missing config file that was asked for")
+	}
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	if opts, _, _, err := runSetup(t, host); err != nil || opts.ConfigPath != "" {
+		t.Errorf("no home, no config: %v", err)
+	}
+}
+
+func TestOverride(t *testing.T) {
+	ctx := settings{plainHTTP: true, insecure: true, noHarbor: true}
+	cli := settings{https: true}
+	got := ctx.override(cli, map[string]bool{"https": true, "insecure": true})
+	if !got.https || got.plainHTTP || got.insecure || !got.noHarbor {
+		t.Errorf("--https: %+v", got)
+	}
+	got = settings{https: true}.override(settings{plainHTTP: true}, map[string]bool{"plain-http": true})
+	if got.https || !got.plainHTTP {
+		t.Errorf("--plain-http: %+v", got)
+	}
+	got = settings{verify: verifySettings{policies: []config.Policy{{}}}}.override(settings{verify: verifySettings{disabled: true}}, map[string]bool{"no-verify": true})
+	if !got.verify.disabled || got.verify.policies != nil {
+		t.Errorf("--no-verify drops the policies: %+v", got.verify)
+	}
+}
+
+func TestDescribeVerification(t *testing.T) {
+	for want, c := range map[string]config.Context{
+		"off":                  {NoVerify: true},
+		"Sigstore public good": {},
+		"Sigstore public good, signer ~^https://github.com/, 2 repository policies": {
+			Signer:   config.Signer{CertificateIdentityRegexp: "^https://github.com/"},
+			Policies: []config.Policy{{}, {}},
+		},
+		"root.json, key a.pub, signer x": {SigstoreRoot: "/etc/root.json", Signer: config.Signer{Keys: []string{"/k/a.pub"}, CertificateIdentity: "x"}},
+	} {
+		if got := describeVerification(&c); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
 	}
 }

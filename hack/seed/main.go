@@ -52,6 +52,7 @@ func main() {
 	prefix := flag.String("prefix", "demo", "repository namespace")
 	trustedRoot := flag.String("trusted-root", "bin/demo-trusted-root.json", "where to write the trusted root of the demo signatures")
 	publicKey := flag.String("public-key", "bin/demo-cosign.pub", "where to write the public key of the demo key signature")
+	configPath := flag.String("config", "bin/demo-config.yaml", "where to write a beagle config with contexts for the demo")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: seed [flags] <registry>")
 		flag.PrintDefaults()
@@ -79,7 +80,11 @@ func main() {
 	if err := writeFile(*publicKey, key.PublicPEM); err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("wrote the demo trusted root to %s and the demo key to %s, try: make run-demo", *trustedRoot, *publicKey)
+	if err := writeDemoConfig(*configPath, s, *trustedRoot, *publicKey); err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("wrote the demo trusted root to %s, the demo key to %s and contexts to %s, try: make run-demo",
+		*trustedRoot, *publicKey, *configPath)
 }
 
 // Identities of the demo signatures and builds.

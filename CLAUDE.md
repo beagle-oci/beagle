@@ -41,7 +41,7 @@ make registry              # in-memory olareg registry on :5050 (referrers API)
 make registry-noreferrers  # olareg on :5051 without referrers API (tag fallback)
 make seed                  # push demo content to localhost:5050 (REGISTRY=... to override)
 make run                   # build and run against localhost:5050
-make run-demo              # open demo/app, trusting the demo signatures and key (bin/demo-*)
+make run-demo              # open demo/app with the demo contexts (bin/demo-config.yaml, try :ctx)
 ```
 
 olareg has no catalog API (`/v2/_catalog` answers 404), so beagle starts on
@@ -56,7 +56,8 @@ listens there and answers with `403 Forbidden`.
 .github/workflows/   ci (vet, fmt, test, coverage badge), release (GoReleaser, signing,
                      provenance on v* tags), scorecard (OpenSSF Scorecard)
 .github/dependabot.yml  weekly updates for pinned actions and Go modules
-cmd/beagle/          CLI entry point: flag parsing, target parsing, ping, start TUI
+cmd/beagle/          CLI entry point: flags + config contexts → settings, connect (ping, Harbor, verifier), start TUI
+internal/config/     config file (YAML): contexts, signature policies, aliases, skin; target and pattern parsing
 internal/meta/       vendor tag metadata types + Provider interface (push/pull, scans)
 internal/harbor/     Harbor v2.0 API client (detection, projects, repositories, artifacts), stdlib only
 internal/dockerhub/  Docker Hub tags API client (push/pull times), stdlib only
@@ -79,7 +80,7 @@ internal/ui/         Bubble Tea UI
   app.go             root model: view stack, command/filter prompt, header, status
   view.go            view interface, shared messages, formatting helpers
   table.go           table widget with per-row styles + filterable list[T]
-  projects.go repos.go tags.go manifest.go referrers.go raw.go   the screens
+  projects.go repos.go tags.go manifest.go referrers.go raw.go contexts.go   the screens
   verify.go          signature verification in the manifest view
   document.go        content viewer (v): a content.Document as summary + table
   layout.go help.go styles.go keys.go
@@ -159,6 +160,23 @@ install.sh           curl | sh installer for GitHub release binaries
   `Untrusted` (`!`) rather than `Invalid`. `Result.Valid()` covers both.
   The policy applies to keyless signatures only.
 - Notation signatures are reported as unverified until they are supported.
+- `sigverify.WithRepositoryPolicy(match, opts...)` gives matching
+  repositories a verifier of their own (keys, identity) that shares the
+  parent's trusted root (`sharedMaterial`); `Attached` and `Manifest` pick it
+  by repository, so callers just pass the repository.
+- Config and contexts: `internal/config` reads the YAML strictly (unknown
+  keys are errors), checks it and resolves paths relative to the file. Its
+  setting names match the flags. `cmd/beagle` turns a context into
+  `settings`, applies the flags that were set on the command line
+  (`fs.Visit`), and `connect`s; errors name where a setting came from
+  (`--key` or `context "x": keys`). The UI gets the context list and a
+  `Switch` func: `:ctx <name>` connects in the background with the context's
+  own settings (no flags), then `App.contextSwitched` replaces the env
+  (cancelling the old one's requests) and restarts the view stack via
+  `start()`. Aliases expand once and never shadow `builtinCommands`; a skin
+  sets palette colors by role (`skinColors`) and `buildStyles` rebuilds the
+  styles, so styles are assigned in `buildStyles`, not as initialized vars.
+  beagle never writes the config file.
 - Content viewer: `content.Parse` turns a blob into a `Document` (type,
   summary fields, columns, rows with severity and a copy value). It unwraps
   Sigstore bundles, DSSE envelopes and in-toto statements (up to `maxDepth`)
@@ -195,7 +213,12 @@ install.sh           curl | sh installer for GitHub release binaries
   The harness switches the prompt cursor to static (no blink timers) and
   replaces `copyToClipboard`, so copies can be asserted via `h.copied`.
 - `cmd/beagle` keeps everything except starting the TUI in `setup`, so CLI
-  startup (flags, ping, auth errors, Harbor detection) is tested too.
+  startup (flags, contexts, ping, auth errors, Harbor detection) is tested
+  too. Its tests `isolate` the Docker credentials and the beagle config
+  (`BEAGLE_CONFIG`, `XDG_CONFIG_HOME`), so a developer's files never leak in;
+  `writeConfig` writes a config with a trusted root and key next to it.
+  `internal/ui/contexts_test.go` switches contexts against two fake
+  registries.
 - Signatures in tests come from `sigtest` (sigstore-go's virtual Sigstore:
   Fulcio, Rekor, TSA in memory): `SignImage` (cosign v3 bundle), `Attest`,
   `AttestPredicate` (an attestation with your own predicate), `SignMessage`,

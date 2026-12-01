@@ -33,6 +33,7 @@ func (v *Verifier) Signature(ctx context.Context, f Fetcher, repo string, subjec
 // Attached verifies a signed artifact attached to subject, a signature or an
 // attestation, and reports what it holds in PredicateType.
 func (v *Verifier) Attached(ctx context.Context, f Fetcher, repo string, subject digest.Digest, ref oci.SignatureRef) Result {
+	v = v.forRepository(repo)
 	res := newResult(ref.Format)
 	if ref.Format != oci.FormatCosign {
 		return res.unverified("%s signatures are not verified yet", ref.Format)
@@ -58,6 +59,7 @@ func (v *Verifier) Signatures(ctx context.Context, f Fetcher, repo string, subje
 // bundle (signature or attestation) or a legacy .sig manifest, which may
 // hold several signatures. One valid signature makes the manifest verified.
 func (v *Verifier) Manifest(ctx context.Context, f Fetcher, repo string, subject digest.Digest, m *oci.Manifest) Result {
+	v = v.forRepository(repo)
 	var results []Result
 	for _, l := range m.Layers {
 		var verifyLayer func([]byte) Result
