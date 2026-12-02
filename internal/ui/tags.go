@@ -45,6 +45,8 @@ type tagItem struct {
 	name    string
 	subject *oci.SubjectTag
 	order   int
+	// marked tags are compared with d.
+	marked bool
 
 	state loadState
 	desc  ocispec.Descriptor
@@ -223,6 +225,9 @@ func newTagsView(repo string) *tagsView {
 			if t.err != nil {
 				return styleError
 			}
+			if t.marked {
+				return styleMarked
+			}
 			return kindStyle(t.kind)
 		},
 	)
@@ -249,7 +254,12 @@ func (v *tagsView) setColumns(caps meta.Capabilities) {
 	loading := func(t *tagItem) bool { return t.subject == nil && t.state != stateDone }
 
 	cols := []tagColumn{
-		{column: column{title: "TAG", flex: 2}, value: func(t *tagItem) string { return displayTag(t.name) }},
+		{column: column{title: "TAG", flex: 2}, value: func(t *tagItem) string {
+			if t.marked {
+				return "◆ " + displayTag(t.name)
+			}
+			return displayTag(t.name)
+		}},
 		{column: column{title: "KIND", max: 12}, value: func(t *tagItem) string {
 			if t.state == stateDone || t.subject != nil {
 				return t.kind.String()
@@ -383,7 +393,38 @@ func (v *tagsView) count() int    { return v.list.count() }
 func (v *tagsView) loading() bool { return v.busy || v.pending > 0 }
 
 func (v *tagsView) hints() []hint {
-	return []hint{{"enter", "manifest"}, hintOf(keys.Referrers), hintOf(keys.Raw), hintOf(keys.Sort), hintOf(keys.ToggleAll), hintOf(keys.Copy)}
+	h := []hint{{"enter", "manifest"}, hintOf(keys.Referrers), hintOf(keys.Raw), hintOf(keys.Sort), hintOf(keys.ToggleAll), hintOf(keys.Copy), hintOf(keys.Mark)}
+	if m := v.markedTag(); m != nil {
+		h = append(h, hint{"d", "compare with " + m.name})
+	}
+	return h
+}
+
+// markedTag returns the tag marked for comparison, if any.
+func (v *tagsView) markedTag() *tagItem {
+	for _, t := range v.all {
+		if t.marked {
+			return t
+		}
+	}
+	return nil
+}
+
+// compareWith compares the marked tag with t, the older one first if the
+// build times are known.
+func (v *tagsView) compareWith(t *tagItem) tea.Cmd {
+	m := v.markedTag()
+	switch {
+	case m == nil:
+		return flash(flashWarn, "Mark a tag with space, then press d on another to compare them")
+	case m == t:
+		return flash(flashWarn, "Select another tag to compare %s with", m.name)
+	}
+	old, new := m, t
+	if !old.created.IsZero() && !new.created.IsZero() && new.created.Before(old.created) {
+		old, new = new, old
+	}
+	return push(newCompareView(compareRef{repo: v.repo, ref: old.name}, compareRef{repo: v.repo, ref: new.name}))
 }
 
 func (v *tagsView) setSize(w, h int) {
@@ -508,6 +549,19 @@ func (v *tagsView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 		ref := fmt.Sprintf("%s/%s:%s", e.client.Host(), v.repo, t.name)
 		copyToClipboard(ref)
 		return flash(flashInfo, "Copied %s", ref)
+	case key.Matches(msg, keys.Mark):
+		was := t.marked
+		for _, it := range v.all {
+			it.marked = false
+		}
+		t.marked = !was
+		v.list.refresh()
+		if t.marked {
+			return flash(flashInfo, "Marked %s, press d on another tag to compare", t.name)
+		}
+		return nil
+	case key.Matches(msg, keys.Compare):
+		return v.compareWith(t)
 	default:
 		v.list.update(msg)
 	}

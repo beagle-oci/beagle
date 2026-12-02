@@ -28,6 +28,8 @@ type keyMap struct {
 	Copy      key.Binding
 	View      key.Binding
 	NextTable key.Binding
+	Mark      key.Binding
+	Compare   key.Binding
 	ToggleAll key.Binding
 	Sort      key.Binding
 }
@@ -58,6 +60,8 @@ var keys = keyMap{
 	Copy:      key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "copy reference")),
 	View:      key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "view SBOM/report")),
 	NextTable: key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next table")),
+	Mark:      key.NewBinding(key.WithKeys(" "), key.WithHelp("space", "mark tag")),
+	Compare:   key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "compare with mark")),
 	ToggleAll: key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "toggle sha256-* tags")),
 	Sort:      key.NewBinding(key.WithKeys("o"), key.WithHelp("o", "sort: registry/newest/name")),
 }

@@ -74,6 +74,7 @@ internal/content/    parses SBOMs, provenance, scan reports and VEX into tables,
   sbom.go provenance.go vuln.go csaf.go   SPDX/CycloneDX, SLSA v0.2/v1, SARIF/Trivy/cosign vuln/OpenVEX, CSAF 2.0
   cdxvulns.go        CycloneDX vulnerabilities: findings, or VEX statements when analyzed
   testdata/          real-world shaped samples of every format
+internal/compare/    compares two manifests into a content.Document (overview, platforms, layers, config)
 internal/sigverify/  cosign signature verification with sigstore-go (bundles, legacy .sig tags)
   sigtest/           virtual Sigstore instance that signs test and demo content
 internal/ui/         Bubble Tea UI
@@ -83,6 +84,7 @@ internal/ui/         Bubble Tea UI
   projects.go repos.go tags.go manifest.go referrers.go raw.go contexts.go   the screens
   verify.go          signature verification in the manifest view
   document.go        content viewer (v): a content.Document as summary + table
+  compare.go         compare view (space + d, :diff): loads both sides, renders via documentView
   layout.go help.go styles.go keys.go
 hack/seed/           dev tool that pushes demo content to a registry
 install.sh           curl | sh installer for GitHub release binaries
@@ -192,6 +194,15 @@ install.sh           curl | sh installer for GitHub release binaries
   or the first layer that parses, capped at `maxDocumentSize`, and switches
   tables with tab. Content is untrusted: never execute or follow anything in
   it, and keep the parsers tolerant of missing fields.
+- Comparing: `compare.Compare(old, new Side)` is pure (no I/O) and returns a
+  `content.Document` whose tables have a `DIFF` column (`same`, `changed`,
+  `added`, `removed` in `Row.Severity` too, which `severityStyle` colors).
+  Layers diff along the longest common subsequence of digests; the history
+  entries that are not empty layers name each layer. An image counts as its
+  config's platform against an index. `ui.newCompareView` reuses
+  `documentView` with its own `load` (both sides in parallel: manifest,
+  image config, referrers plus cosign legacy tags by name, verification) and
+  `open` (enter on a platform pushes the comparison of that platform).
 - Referrer rows of Sigstore-bundle attestations are labeled with their
   predicate type (`dev.sigstore.bundle.predicateType`), since all bundles
   share one artifact type.
@@ -218,7 +229,8 @@ install.sh           curl | sh installer for GitHub release binaries
   (`BEAGLE_CONFIG`, `XDG_CONFIG_HOME`), so a developer's files never leak in;
   `writeConfig` writes a config with a trusted root and key next to it.
   `internal/ui/contexts_test.go` switches contexts against two fake
-  registries.
+  registries; `compare_test.go` compares images and indexes with configs,
+  history and signatures (`compareRegistry`).
 - Signatures in tests come from `sigtest` (sigstore-go's virtual Sigstore:
   Fulcio, Rekor, TSA in memory): `SignImage` (cosign v3 bundle), `Attest`,
   `AttestPredicate` (an attestation with your own predicate), `SignMessage`,
