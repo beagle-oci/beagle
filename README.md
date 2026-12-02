@@ -48,6 +48,8 @@ legacy cosign tags.
   shows who signed and when
 - Content viewer: SBOM packages and licenses, SLSA build provenance, vulnerability
   findings and VEX statements as filterable tables, also inside signed attestations
+- Compare two tags: platforms, layers (with the Dockerfile step that made them), image
+  config (env, labels, ports, entrypoint, user), signatures and attachments
 - Push and pull times (**PUSHED**, **PULLED**) where the registry offers them: Harbor and
   Docker Hub; Harbor additionally shows the vulnerability scan summary (**VULNS**)
 - Details are loaded only for the tags you look at, so large repositories stay fast
@@ -290,6 +292,25 @@ predicate types, so CSAF, which has neither, is found in any artifact or
 custom attestation. Other in-toto predicates are shown as a list of keys and
 values. beagle reads documents up to 64 MiB.
 
+### Comparing tags
+
+Mark a tag in the tag list with `space`, then press `d` on another one, or
+use `:diff <ref> <ref>` (tags or digests of the repository on screen, or
+`repo:tag` / `repo@digest` anywhere). beagle compares the older with the newer
+one when it knows their build times and shows, switching with `tab`:
+
+| Table | Shows |
+| ----- | ----- |
+| overview | Digest, kind, platforms, build time, layers, signatures (verified) and attachments side by side |
+| platforms | For indexes: which platforms stayed, changed, came or went; `enter` compares one platform |
+| layers | For images: layers by digest, in order, with the build step from the image history |
+| config | For images: user, entrypoint, cmd, each environment variable, label, port and volume |
+
+The `DIFF` column says `same`, `changed`, `added` or `removed`, so `/changed`
+filters for what changed. An image compared with an index counts as its
+platform, so `v0.9.0` (an image) and `v1.0.0` (an index) compare platform by
+platform.
+
 ### Harbor
 
 beagle detects Harbor automatically and starts in a project list instead of
@@ -308,6 +329,8 @@ users, so the header may show "version hidden".
 | `y`              | Raw manifest JSON                                   |
 | `v`              | View an SBOM, provenance, scan report or VEX        |
 | `tab`            | Next table of a document (packages, findings)       |
+| `space`          | Mark a tag for comparison                           |
+| `d`              | Compare the marked tag with the selected one        |
 | `s`              | Go to the subject of a referrer                     |
 | `c`              | Copy the reference to the clipboard (OSC 52)        |
 | `a`              | Show/hide `sha256-*` tags in the tag list           |
@@ -331,6 +354,7 @@ users, so the header may show "version hidden".
 | `:repo <name>`                | Open a repository               |
 | `:open <repo:tag\|repo@digest>` | Open a manifest              |
 | `:referrers <ref>`            | Referrer tree of a manifest     |
+| `:diff <ref> <ref>`           | Compare two manifests           |
 | `:ctx [name]`                 | List the contexts, or switch to one |
 | `:time [age\|timestamp]`      | Switch the time format (toggles without argument) |
 | `:q`                          | Quit                            |
@@ -370,6 +394,11 @@ signed cosign `vuln` attestation and a CSAF VEX document that answers it, and
 `v1.1.0-rc.1` is built like
 `docker buildx build --sbom --provenance`, with a BuildKit attestation manifest.
 
+To try the comparison, mark `v0.9.0` and press `d` on `v1.0.0` or
+`v1.1.0-rc.1`: the demo images share a base layer, change the app layer and
+settings, and the release candidate adds a layer, an environment variable and
+a port.
+
 The dev registries use ports 5050/5051 because macOS' AirPlay Receiver
 occupies port 5000 and answers every request with `403 Forbidden`.
 
@@ -389,7 +418,7 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
    a scan report
 3. Config file with registry contexts like kubeconfig (`:ctx`), per-registry
    settings, signature policies per repository, skins and aliases: done
-4. Compare two tags (layers, config, platforms, signatures)
+4. Compare two tags (layers, config, platforms, signatures): done
 5. Helm chart view (`Chart.yaml`, `values.yaml`, dependencies)
 6. Copy ready-to-use commands (`docker pull`, `helm pull oci://…`,
    `cosign verify`, `oras discover`)

@@ -24,7 +24,7 @@ func helpSections() []helpSection {
 	return []helpSection{
 		{"GENERAL", b(keys.Command, keys.Filter, keys.Help, keys.Back, keys.Quit, keys.ForceQuit, keys.Reload, keys.Time)},
 		{"NAVIGATION", b(keys.Up, keys.Down, keys.PageUp, keys.PageDown, keys.Top, keys.Bottom, keys.Left, keys.Right)},
-		{"RESOURCE", b(keys.Open, keys.Referrers, keys.Raw, keys.View, keys.NextTable, keys.Subject, keys.Copy, keys.ToggleAll, keys.Sort)},
+		{"RESOURCE", b(keys.Open, keys.Referrers, keys.Raw, keys.View, keys.NextTable, keys.Mark, keys.Compare, keys.Subject, keys.Copy, keys.ToggleAll, keys.Sort)},
 		{"COMMANDS", []hint{
 			{":repos", "back to the start view"},
 			{":projects", "Harbor projects"},
@@ -32,6 +32,7 @@ func helpSections() []helpSection {
 			{":repo <name>", "open a repository"},
 			{":open <repo:tag|@digest>", "open a manifest"},
 			{":referrers <ref>", "referrer tree of a manifest"},
+			{":diff <ref> <ref>", "compare two manifests"},
 			{":ctx [name]", "list or switch contexts"},
 			{":time [age|timestamp]", "switch the time format"},
 			{":q", "quit"},

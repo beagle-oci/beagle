@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
+	"github.com/beagle-oci/beagle/internal/compare"
 	"github.com/beagle-oci/beagle/internal/content"
 	"github.com/beagle-oci/beagle/internal/oci"
 )
@@ -32,19 +33,25 @@ func hasContent(k oci.Kind) bool {
 // documentView shows an SBOM, provenance, vulnerability report or VEX
 // document: a summary and a filterable table of packages, materials,
 // findings or statements. Documents with several tables (an SBOM that also
-// lists vulnerabilities) switch between them with tab.
+// lists vulnerabilities) switch between them with tab. The comparison of two
+// manifests is a document too (see newCompareView).
 type documentView struct {
 	baseView
-	repo     string
-	manifest ocispec.Descriptor
-	// layer is the blob to read; nil means the first readable layer.
-	layer  *ocispec.Descriptor
+	repo string
+	// crumbName and subjectText name the view in the breadcrumbs and title.
+	crumbName, subjectText string
+	// load reads the document and the blob it came from, if any.
+	load   func(ctx context.Context, e *env) (*content.Document, ocispec.Descriptor, error)
 	source ocispec.Descriptor
 	doc    *content.Document
 	tables []content.Table
 	// table is the index of the table shown.
 	table int
 	list  *list[content.Row]
+	// open handles enter on a row of a table, if the view supports it;
+	// openHint describes it per table.
+	open     func(table string, r content.Row) tea.Cmd
+	openHint func(table string) string
 }
 
 type documentLoadedMsg struct {
@@ -57,7 +64,16 @@ type documentLoadedMsg struct {
 func (m documentLoadedMsg) target() int { return m.viewID }
 
 func newDocumentView(repo string, manifest ocispec.Descriptor, layer *ocispec.Descriptor) *documentView {
-	v := &documentView{repo: repo, manifest: manifest, layer: layer}
+	v := newTableView(repo, "content", repo+"@"+shortDigest(manifest.Digest))
+	v.load = func(ctx context.Context, e *env) (*content.Document, ocispec.Descriptor, error) {
+		return loadDocument(ctx, e.client, repo, manifest, layer)
+	}
+	return v
+}
+
+// newTableView sets up a documentView without a loader.
+func newTableView(repo, crumb, subject string) *documentView {
+	v := &documentView{repo: repo, crumbName: crumb, subjectText: subject}
 	v.list = newList(nil, func(r content.Row) []string { return r.Cells }, func(content.Row) lipgloss.Style { return styleRow })
 	v.list.cell = func(r content.Row, col int) *lipgloss.Style {
 		cols := v.current().Columns
@@ -65,7 +81,7 @@ func newDocumentView(repo string, manifest ocispec.Descriptor, layer *ocispec.De
 			return nil
 		}
 		switch cols[col].Title {
-		case "SEVERITY", "STATUS":
+		case "SEVERITY", "STATUS", "DIFF":
 			return severityStyle(r.Severity)
 		}
 		return nil
@@ -73,20 +89,22 @@ func newDocumentView(repo string, manifest ocispec.Descriptor, layer *ocispec.De
 	return v
 }
 
-// severityStyle colors findings like the VULNS column.
+// severityStyle colors findings like the VULNS column, and differences.
 func severityStyle(s string) *lipgloss.Style {
 	switch s {
-	case "critical":
+	case "critical", compare.Removed:
 		return &styleCritical
 	case "high":
 		return &styleHigh
-	case "medium":
+	case "medium", compare.Changed:
 		return &styleWarn
+	case compare.Added:
+		return &styleSigned
 	}
 	return nil
 }
 
-func (v *documentView) crumb() string { return "content" }
+func (v *documentView) crumb() string { return v.crumbName }
 
 // current returns the table shown.
 func (v *documentView) current() content.Table {
@@ -115,9 +133,7 @@ func (v *documentView) title() string {
 	return cmp.Or(v.current().Item, "content")
 }
 
-func (v *documentView) subject() string {
-	return v.repo + "@" + shortDigest(v.manifest.Digest)
-}
+func (v *documentView) subject() string { return v.subjectText }
 
 func (v *documentView) count() int {
 	if v.doc == nil {
@@ -127,7 +143,16 @@ func (v *documentView) count() int {
 }
 
 func (v *documentView) hints() []hint {
-	h := []hint{{"c", "copy " + copyWhat(v.current().Item)}, hintOf(keys.Raw), hintOf(keys.Reload)}
+	h := []hint{{"c", "copy " + copyWhat(v.current().Item)}}
+	if v.source.Digest != "" {
+		h = append(h, hintOf(keys.Raw))
+	}
+	h = append(h, hintOf(keys.Reload))
+	if v.openHint != nil {
+		if s := v.openHint(v.current().Item); s != "" {
+			h = append([]hint{{"enter", s}}, h...)
+		}
+	}
 	if n := len(v.tables); n > 1 {
 		h = append([]hint{{"tab", v.tables[(v.table+1)%n].Item}}, h...)
 	}
@@ -145,6 +170,10 @@ func copyWhat(item string) string {
 		return "URI"
 	case "statements":
 		return "vulnerability"
+	case compare.Layers:
+		return "digest"
+	case compare.Platforms:
+		return "platform"
 	}
 	return "value"
 }
@@ -163,11 +192,11 @@ func (v *documentView) layout() {
 
 func (v *documentView) init(e *env) tea.Cmd {
 	v.busy, v.err = true, nil
-	id, repo, manifest, layer := v.id(), v.repo, v.manifest, v.layer
+	id, load := v.id(), v.load
 	return func() tea.Msg {
 		ctx, cancel := e.timeout()
 		defer cancel()
-		doc, source, err := loadDocument(ctx, e.client, repo, manifest, layer)
+		doc, source, err := load(ctx, e)
 		return documentLoadedMsg{viewID: id, doc: doc, source: source, err: err}
 	}
 }
@@ -229,6 +258,10 @@ func (v *documentView) update(e *env, msg tea.Msg) tea.Cmd {
 			}
 		case key.Matches(msg, keys.Reload):
 			return v.init(e)
+		case key.Matches(msg, keys.Open) && v.open != nil:
+			if row, ok := v.list.selected(); ok {
+				return v.open(v.current().Item, row)
+			}
 		case key.Matches(msg, keys.Raw):
 			if v.source.Digest == "" {
 				return nil
@@ -270,7 +303,7 @@ func (v *documentView) render() string {
 	case v.err != nil:
 		return centered(v.width, v.height, styleError.Render(v.err.Error()))
 	case v.doc == nil:
-		return centered(v.width, v.height, styleMuted.Render("Loading content…"))
+		return centered(v.width, v.height, styleMuted.Render("Loading…"))
 	}
 	switch t := v.current(); {
 	case len(t.Rows) == 0 && t.Item == "":

@@ -53,6 +53,7 @@ var (
 	styleFrame, styleTitle, styleSubject, styleCounter, styleLogo, styleLabel, styleValue  lipgloss.Style
 	styleKey, styleHintDesc, styleMuted, styleTableHeader, styleSelected, styleCrumb       lipgloss.Style
 	styleCrumbLast, styleError, styleInfo, styleWarn, stylePrompt, styleRow, styleCritical lipgloss.Style
+	styleMarked                                                                            lipgloss.Style
 )
 
 func init() { buildStyles() }
@@ -79,6 +80,7 @@ func buildStyles() {
 	stylePrompt = lipgloss.NewStyle().Foreground(colorPrompt).Bold(true)
 	styleRow = lipgloss.NewStyle().Foreground(colorValue)
 	styleCritical = lipgloss.NewStyle().Foreground(colorError).Bold(true)
+	styleMarked = lipgloss.NewStyle().Foreground(colorCounter).Bold(true)
 }
 
 // kindStyle colors table rows by what they contain, the way k9s colors

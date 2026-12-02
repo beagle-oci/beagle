@@ -379,14 +379,14 @@ func (a *App) handleInput(msg tea.KeyMsg) tea.Cmd {
 	return cmd
 }
 
-var commandNames = []string{"repos", "repo ", "open ", "referrers ", "time", "time age", "time timestamp", "ctx", "help", "quit"}
+var commandNames = []string{"repos", "repo ", "open ", "referrers ", "diff ", "time", "time age", "time timestamp", "ctx", "help", "quit"}
 
 // builtinCommands are the commands of runCommand; aliases cannot replace them.
 var builtinCommands = map[string]bool{
 	"q": true, "q!": true, "quit": true, "exit": true, "help": true, "h": true, "?": true,
 	"repos": true, "repositories": true, "catalog": true, "projects": true, "project": true, "p": true,
 	"repo": true, "tags": true, "cd": true, "open": true, "o": true, "manifest": true,
-	"referrers": true, "ref": true, "tree": true, "time": true, "times": true,
+	"referrers": true, "ref": true, "tree": true, "time": true, "times": true, "diff": true, "compare": true,
 	"ctx": true, "context": true, "contexts": true,
 }
 
@@ -481,6 +481,20 @@ func (a *App) runCommand(line string) tea.Cmd {
 			return flashErr(err)
 		}
 		return a.pushView(newReferrersView(repo, ref, nil))
+	case "diff", "compare":
+		refs := strings.Fields(arg)
+		if len(refs) != 2 {
+			return flash(flashError, "usage: :diff <ref> <ref>, e.g. :diff v1.0.0 v1.1.0 or :diff app:v1 app@sha256:…")
+		}
+		var sides [2]compareRef
+		for i, r := range refs {
+			repo, ref, err := a.compareReference(r)
+			if err != nil {
+				return flashErr(err)
+			}
+			sides[i] = compareRef{repo: repo, ref: ref}
+		}
+		return a.pushView(newCompareView(sides[0], sides[1]))
 	case "ctx", "context", "contexts":
 		if arg != "" {
 			return a.switchContext(arg)
@@ -533,6 +547,35 @@ func (a *App) splitReference(s string) (repo, ref string, err error) {
 		return a.env.client.NormalizeRepository(s[:i]), s[i+1:], nil
 	}
 	return a.env.client.NormalizeRepository(s), "", fmt.Errorf("%q has no tag or digest", s)
+}
+
+// compareReference resolves a reference for :diff: repo:tag, repo@digest or
+// just a tag or digest in the repository on screen.
+func (a *App) compareReference(s string) (repo, ref string, err error) {
+	if repo, ref, err = a.splitReference(s); err == nil {
+		return repo, ref, nil
+	}
+	if current := a.currentRepo(); current != "" && !strings.Contains(s, "/") {
+		return current, s, nil
+	}
+	return "", "", err
+}
+
+// currentRepo returns the repository of the topmost view that has one.
+func (a *App) currentRepo() string {
+	for i := len(a.stack) - 1; i >= 0; i-- {
+		switch v := a.stack[i].(type) {
+		case *tagsView:
+			return v.repo
+		case *manifestView:
+			return v.repo
+		case *referrersView:
+			return v.repo
+		case *documentView:
+			return v.repo
+		}
+	}
+	return ""
 }
 
 // View implements tea.Model.

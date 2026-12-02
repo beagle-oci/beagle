@@ -356,39 +356,72 @@ func pushBlob(ctx context.Context, r *remote.Repository, mediaType string, data 
 	return d, nil
 }
 
-func pushImage(ctx context.Context, r *remote.Repository, arch, version string) (ocispec.Descriptor, error) {
+// tarLayer pushes a gzipped tar with one file as an image layer.
+func tarLayer(ctx context.Context, r *remote.Repository, name string, mode int64, content string) (ocispec.Descriptor, error) {
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	content := []byte("#!/bin/sh\necho hello from " + arch + " " + version + "\n")
-	_ = tw.WriteHeader(&tar.Header{Name: "app", Mode: 0o755, Size: int64(len(content)), ModTime: time.Unix(0, 0)})
-	_, _ = tw.Write(content)
+	_ = tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(content)), ModTime: time.Unix(0, 0)})
+	_, _ = tw.Write([]byte(content))
 	_ = tw.Close()
 	_ = gz.Close()
-	layer, err := pushBlob(ctx, r, ocispec.MediaTypeImageLayerGzip, buf.Bytes(), "")
-	if err != nil {
-		return layer, err
-	}
+	return pushBlob(ctx, r, ocispec.MediaTypeImageLayerGzip, buf.Bytes(), "")
+}
 
+// pushImage pushes a small image: a base layer shared by all versions, the
+// app, and for release candidates a preview config, so comparing versions
+// shows layers and settings that stay, change and come.
+func pushImage(ctx context.Context, r *remote.Repository, arch, version string) (ocispec.Descriptor, error) {
 	created := time.Now().UTC()
-	cfg, _ := json.Marshal(ocispec.Image{
+	base, err := tarLayer(ctx, r, "etc/os-release", 0o644, "NAME=\"beagle demo base\"\nARCH="+arch+"\n")
+	if err != nil {
+		return base, err
+	}
+	app, err := tarLayer(ctx, r, "app", 0o755, "#!/bin/sh\necho hello from "+arch+" "+version+"\n")
+	if err != nil {
+		return app, err
+	}
+	layers := []ocispec.Descriptor{base, app}
+	history := []ocispec.History{
+		{Created: &created, CreatedBy: "ADD rootfs.tar.gz / # buildkit"},
+		{Created: &created, CreatedBy: "ENV PATH=/usr/local/bin:/usr/bin:/bin", EmptyLayer: true},
+		{Created: &created, CreatedBy: "COPY app /app # buildkit"},
+	}
+	cfg := ocispec.ImageConfig{
+		User:         "65532",
+		Entrypoint:   []string{"/app"},
+		Env:          []string{"PATH=/usr/local/bin:/usr/bin:/bin", "APP_VERSION=" + version},
+		ExposedPorts: map[string]struct{}{"8080/tcp": {}},
+		Labels:       map[string]string{"org.opencontainers.image.version": version},
+	}
+	if strings.Contains(version, "-rc") {
+		preview, err := tarLayer(ctx, r, "etc/app/preview.conf", 0o644, "features=all\n")
+		if err != nil {
+			return preview, err
+		}
+		layers = append(layers, preview)
+		history = append(history, ocispec.History{Created: &created, CreatedBy: "COPY preview.conf /etc/app/ # buildkit"})
+		cfg.Env = append(cfg.Env, "APP_PREVIEW=1")
+		cfg.ExposedPorts["9090/tcp"] = struct{}{}
+	}
+	if strings.HasPrefix(version, "v0.") {
+		// The old release ran as root.
+		cfg.User = ""
+	}
+	cfgJSON, _ := json.Marshal(ocispec.Image{
 		Created:  &created,
 		Platform: ocispec.Platform{OS: "linux", Architecture: arch},
-		Config: ocispec.ImageConfig{
-			Entrypoint: []string{"/app"},
-			Env:        []string{"PATH=/usr/local/bin:/usr/bin:/bin"},
-			Labels:     map[string]string{"org.opencontainers.image.version": version},
-		},
-		RootFS:  ocispec.RootFS{Type: "layers"},
-		History: []ocispec.History{{Created: &created, CreatedBy: "COPY app /app"}},
+		Config:   cfg,
+		RootFS:   ocispec.RootFS{Type: "layers"},
+		History:  history,
 	})
-	config, err := pushBlob(ctx, r, ocispec.MediaTypeImageConfig, cfg, "")
+	config, err := pushBlob(ctx, r, ocispec.MediaTypeImageConfig, cfgJSON, "")
 	if err != nil {
 		return config, err
 	}
 	d, err := oras.PackManifest(ctx, r, oras.PackManifestVersion1_1, "", oras.PackManifestOptions{
 		ConfigDescriptor: &config,
-		Layers:           []ocispec.Descriptor{layer},
+		Layers:           layers,
 		ManifestAnnotations: map[string]string{
 			ocispec.AnnotationCreated: created.Format(time.RFC3339),
 			ocispec.AnnotationVersion: version,
