@@ -3,7 +3,9 @@ package oci_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -97,6 +99,47 @@ func TestBrowse(t *testing.T) {
 	}
 }
 
+// TestPingWithRepositoryScope plays a registry like cgr.dev: its token
+// service refuses anonymous tokens without a repository scope.
+func TestPingWithRepositoryScope(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			if r.URL.Query().Get("scope") != "repository:chainguard/static:pull" {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			fmt.Fprint(w, `{"token":"anonymous"}`)
+		case "/v2/":
+			if r.Header.Get("Authorization") != "Bearer anonymous" {
+				w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="%s/token",service="test"`, srv.URL))
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := oci.New(strings.TrimPrefix(srv.URL, "http://"), oci.Options{
+		PlainHTTP:  true,
+		Credential: func(context.Context, string) (auth.Credential, error) { return auth.EmptyCredential, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := c.Ping(ctx, ""); !oci.IsUnauthorized(err) {
+		t.Fatalf("ping without a repository: want unauthorized, got %v", err)
+	}
+	if err := c.Ping(ctx, "chainguard/static"); err != nil {
+		t.Fatalf("ping with a repository scope: %v", err)
+	}
+}
+
 func TestCatalogUnavailable(t *testing.T) {
 	r := ocitest.New()
 	r.Catalog = false
@@ -105,6 +148,28 @@ func TestCatalogUnavailable(t *testing.T) {
 	_, err := c.Repositories(context.Background(), 0)
 	if !errors.Is(err, oci.ErrCatalogUnavailable) {
 		t.Fatalf("expected ErrCatalogUnavailable, got %v", err)
+	}
+
+	// How other registries refuse the catalog. (Rate limits and server
+	// errors are retried by oras-go and stay errors.)
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusMethodNotAllowed} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v2/_catalog" {
+				http.Error(w, `{"errors":[{"code":"UNSUPPORTED"}]}`, status)
+			}
+		}))
+		c, err := oci.New(strings.TrimPrefix(srv.URL, "http://"), oci.Options{
+			PlainHTTP:  true,
+			Credential: func(context.Context, string) (auth.Credential, error) { return auth.EmptyCredential, nil },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Repositories(context.Background(), 0)
+		if !errors.Is(err, oci.ErrCatalogUnavailable) {
+			t.Errorf("HTTP %d: expected ErrCatalogUnavailable, got %v", status, err)
+		}
+		srv.Close()
 	}
 }
 
