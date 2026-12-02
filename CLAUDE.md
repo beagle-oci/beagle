@@ -28,6 +28,8 @@ commit messages, PR descriptions and UI text.
   Example: `Add referrer tree for index platforms`.
 - Keep commits focused; run `make lint test` before committing.
 - Do not commit binaries (`bin/`) or local settings (`.claude/settings.local.json`).
+- `CONTRIBUTING.md` repeats the main rules for outside contributors (read-only,
+  many registries, no credentials, tests, English). Update it when they change.
 
 ## Commands
 
@@ -57,6 +59,9 @@ listens there and answers with `403 Forbidden`.
 .github/workflows/   ci (vet, fmt, test, coverage badge), release (GoReleaser, signing,
                      provenance on v* tags), scorecard (OpenSSF Scorecard)
 .github/dependabot.yml  weekly updates for pinned actions and Go modules
+.github/ISSUE_TEMPLATE/ bug and feature forms; blank issues off, questions go to Discussions
+.github/pull_request_template.md
+CONTRIBUTING.md      contributor guide; keep it in sync with the rules in this file
 cmd/beagle/          CLI entry point: flags + config contexts → settings, connect (ping, Harbor, verifier), start TUI
 internal/config/     config file (YAML): contexts, signature policies, aliases, skin; target and pattern parsing
 internal/meta/       vendor tag metadata types + Provider interface (push/pull, scans)
