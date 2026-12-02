@@ -6,7 +6,7 @@ REGISTRY  ?= localhost:5050
 DEMO_REPO ?= demo/app
 OLAREG   := github.com/olareg/olareg/cmd/olareg@v0.2.2
 
-.PHONY: all build install run run-demo test test-race cover cover-html lint golangci fmt tidy registry registry-noreferrers seed clean
+.PHONY: all build install run run-demo test test-race cover cover-html lint golangci fmt tidy registry registry-noreferrers seed demo-gif clean
 
 all: lint test build
 
@@ -55,6 +55,9 @@ registry-noreferrers: ## Start a registry without the referrers API on :5051 (ta
 
 seed: ## Push demo content (images, signatures, SBOMs, charts) to $(REGISTRY), write bin/demo-config.yaml
 	go run ./hack/seed $(REGISTRY)
+
+demo-gif: ## Record docs/demo.gif with vhs (own registry on :5055, see hack/demo-gif.sh)
+	OLAREG=$(OLAREG) sh hack/demo-gif.sh
 
 clean:
 	rm -rf bin/ dist/ coverage.out

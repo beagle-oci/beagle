@@ -96,11 +96,16 @@ func header(info [][2]string, hints []hint, w int) string {
 		}
 		cols = append(cols, lipgloss.NewStyle().PaddingRight(3).Render(strings.Join(lines, "\n")))
 	}
+	// Long info values (a signer identity, say) give way to the hints, down
+	// to minInfoWidth. Hint columns that still don't fit are left out
+	// rather than cut off; the help view lists every key.
+	infoWidth := lipgloss.Width(strings.Join(infoLines, "\n"))
+	budget := w - min(infoWidth, minInfoWidth) - 4
+	for len(cols) > 1 && lipgloss.Width(lipgloss.JoinHorizontal(lipgloss.Top, cols...)) > budget {
+		cols = cols[:len(cols)-1]
+	}
 	hintBlock := lipgloss.JoinHorizontal(lipgloss.Top, cols...)
 
-	// Long info values (a signer identity, say) give way to the hints, down
-	// to minInfoWidth.
-	infoWidth := lipgloss.Width(strings.Join(infoLines, "\n"))
 	if avail := max(w-lipgloss.Width(hintBlock)-4, minInfoWidth); infoWidth > avail {
 		for i := range infoLines {
 			infoLines[i] = ansi.Truncate(infoLines[i], avail, "…")

@@ -489,6 +489,26 @@ func TestHeaderShortensInfoForHints(t *testing.T) {
 	}
 }
 
+func TestHeaderLeavesOutHintsThatDontFit(t *testing.T) {
+	info := [][2]string{{"Registry", "registry.example.com (context production)"}}
+	var hints []hint
+	for i := range 13 {
+		hints = append(hints, hint{fmt.Sprintf("key%d", i), "a longer description"})
+	}
+	out := ansi.Strip(header(info, hints, 120))
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Count(line, "<") != strings.Count(line, ">") {
+			t.Errorf("hint cut off at width 120: %q", line)
+		}
+	}
+	if !strings.Contains(out, "<key0>") || strings.Contains(out, "<key12>") {
+		t.Errorf("want the first columns and not the last:\n%s", out)
+	}
+	if out := ansi.Strip(header(info, hints, 250)); !strings.Contains(out, "<key12>") {
+		t.Errorf("wide header lacks the last hint:\n%s", out)
+	}
+}
+
 func TestTimeToggle(t *testing.T) {
 	t.Cleanup(func() { relativeTimes = false })
 	r := newHarborRegistry()

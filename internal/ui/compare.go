@@ -54,7 +54,12 @@ func newCompareView(old, new compareRef) *documentView {
 	if withRepo {
 		subject = old.label(true) + " → " + new.label(true)
 	}
-	v := newTableView(new.repo, "compare", subject)
+	crumb := "compare"
+	if new.platform != "" {
+		crumb = new.platform
+	}
+	v := newTableView(new.repo, crumb, subject)
+	v.titleText = "compare"
 	v.load = func(ctx context.Context, e *env) (*content.Document, ocispec.Descriptor, error) {
 		var sides [2]compare.Side
 		var errs [2]error
