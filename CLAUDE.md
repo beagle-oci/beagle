@@ -42,6 +42,7 @@ make registry-noreferrers  # olareg on :5051 without referrers API (tag fallback
 make seed                  # push demo content to localhost:5050 (REGISTRY=... to override)
 make run                   # build and run against localhost:5050
 make run-demo              # open demo/app with the demo contexts (bin/demo-config.yaml, try :ctx)
+make demo-gif              # record docs/demo.gif with vhs (hack/demo-gif.sh, own registry on :5055)
 ```
 
 olareg has no catalog API (`/v2/_catalog` answers 404), so beagle starts on
@@ -87,6 +88,8 @@ internal/ui/         Bubble Tea UI
   compare.go         compare view (space + d, :diff): loads both sides, renders via documentView
   layout.go help.go styles.go keys.go
 hack/seed/           dev tool that pushes demo content to a registry
+hack/demo-gif.sh     records docs/demo.gif from docs/demo.tape (vhs) against a fresh seeded registry
+docs/                demo.tape and demo.gif for the README
 install.sh           curl | sh installer for GitHub release binaries
 .goreleaser.yaml     release build configuration
 ```
@@ -262,6 +265,14 @@ install.sh           curl | sh installer for GitHub release binaries
 - `install.sh` must stay POSIX `sh` (no bashisms), verify checksums and keep all
   logic inside `main` so a partially downloaded script does nothing.
   Check it with `shellcheck -s sh install.sh`.
+- GoReleaser also publishes a Homebrew cask (`homebrew_casks`) to
+  `beagle-oci/homebrew-tap` with the `HOMEBREW_TAP_GITHUB_TOKEN` secret (a
+  fine-grained token with contents write on the tap). Without that secret the
+  release fails after the GitHub release was created. The cask removes the
+  macOS quarantine attribute because the binaries are not notarized.
+- Re-record `docs/demo.gif` (`make demo-gif`, needs vhs) when the screens in
+  it change visibly. `docs/demo.tape` navigates by keys and filters, so new
+  demo content in `hack/seed` can shift what it shows; check the GIF.
 - Test the release config locally: `goreleaser check` and
   `goreleaser release --snapshot --clean` (output in `dist/`).
 - The `ci` workflow runs vet, gofmt and tests on pushes to `main` and on PRs.

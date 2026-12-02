@@ -16,21 +16,7 @@ signatures, SBOMs, attestations, scan results and VEX documents, whether
 they are stored as OCI 1.1 referrers, through the referrers tag fallback or as
 legacy cosign tags.
 
-```
-┌────────────────────────────── referrers(demo/app:v1.0.0)[11] ───────────────────────────────┐
-│ ARTIFACT                                       KIND         SOURCE      CREATED             │
-│ v1.0.0                                         index                                        │
-│ ├─ application/vnd.dev.sigstore.bundle.v0.3+…  signature    referrer    2026-11-27 14:02:31 │
-│ ├─ application/vnd.dev.sigstore.bundle.v0.3+…  attestation  referrer    2026-11-27 14:02:31 │
-│ ├─ application/spdx+json                       sbom         referrer    2026-11-27 14:02:31 │
-│ │  └─ application/vnd.dev.sigstore.bundle.v0…  signature    referrer    2026-11-27 14:02:31 │
-│ ├─ sha256-7b22f48e1be7….sig                    signature    cosign tag                      │
-│ ├─ linux/amd64                                 image        platform    2026-11-27 14:02:31 │
-│ │  └─ application/vnd.cncf.notary.signature    signature    referrer    2026-11-27 14:02:31 │
-│ └─ linux/arm64                                 image        platform    2026-11-27 14:02:31 │
-│    └─ application/sarif+json                   vuln-report  referrer    2026-11-27 14:02:31 │
-└─────────────────────────────────────────────────────────────────────────────────────────────┘
-```
+![beagle demo: tags with signature status, the referrer tree of an image, an SBOM and a Trivy report, two releases compared, switching contexts](docs/demo.gif)
 
 ## Features
 
@@ -63,7 +49,13 @@ legacy cosign tags.
 
 ## Install
 
-On Linux and macOS (amd64 and arm64):
+With [Homebrew](https://brew.sh) on macOS:
+
+```sh
+brew install beagle-oci/tap/beagle
+```
+
+With the install script on Linux and macOS (amd64 and arm64):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/beagle-oci/beagle/main/install.sh | sh

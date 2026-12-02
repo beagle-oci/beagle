@@ -39,6 +39,8 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Fine-grained token with contents read/write on beagle-oci/homebrew-tap.
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
 
       # SLSA build provenance for every archive and SBOM listed in checksums.txt.
       # Verify with: gh attestation verify <file> --repo beagle-oci/beagle

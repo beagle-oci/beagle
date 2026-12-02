@@ -38,8 +38,9 @@ func hasContent(k oci.Kind) bool {
 type documentView struct {
 	baseView
 	repo string
-	// crumbName and subjectText name the view in the breadcrumbs and title.
-	crumbName, subjectText string
+	// crumbName and subjectText name the view in the breadcrumbs and title;
+	// titleText is the title until the document names its tables.
+	crumbName, subjectText, titleText string
 	// load reads the document and the blob it came from, if any.
 	load   func(ctx context.Context, e *env) (*content.Document, ocispec.Descriptor, error)
 	source ocispec.Descriptor
@@ -73,7 +74,7 @@ func newDocumentView(repo string, manifest ocispec.Descriptor, layer *ocispec.De
 
 // newTableView sets up a documentView without a loader.
 func newTableView(repo, crumb, subject string) *documentView {
-	v := &documentView{repo: repo, crumbName: crumb, subjectText: subject}
+	v := &documentView{repo: repo, crumbName: crumb, subjectText: subject, titleText: crumb}
 	v.list = newList(nil, func(r content.Row) []string { return r.Cells }, func(content.Row) lipgloss.Style { return styleRow })
 	v.list.cell = func(r content.Row, col int) *lipgloss.Style {
 		cols := v.current().Columns
@@ -130,7 +131,7 @@ func (v *documentView) showTable() {
 }
 
 func (v *documentView) title() string {
-	return cmp.Or(v.current().Item, "content")
+	return cmp.Or(v.current().Item, v.titleText)
 }
 
 func (v *documentView) subject() string { return v.subjectText }

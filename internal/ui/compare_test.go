@@ -156,7 +156,7 @@ func TestCompareCommand(t *testing.T) {
 		t.Errorf("copied %q", h.copied)
 	}
 	h.key("enter")
-	h.expect("platform comparison", "overview(cmp/app idx1 linux/amd64 → idx2 linux/amd64)", "Platform", "linux/amd64", "layers")
+	h.expect("platform comparison", "overview(cmp/app idx1 linux/amd64 → idx2 linux/amd64)", "Platform", "linux/amd64", "layers", "<linux/amd64>")
 	h.key("esc")
 	h.key("down", "down", "enter")
 	h.expect("only one side", "linux/riscv64 is only in one of them")
@@ -180,6 +180,9 @@ func TestCompareCommand(t *testing.T) {
 
 	// A platform missing on one side.
 	v := newCompareView(compareRef{repo: cmpRepo, ref: "idx1", platform: "linux/riscv64"}, compareRef{repo: cmpRepo, ref: "idx2", platform: "linux/riscv64"})
+	if v.title() != "compare" || v.crumb() != "linux/riscv64" {
+		t.Errorf("before loading: title %q, crumb %q", v.title(), v.crumb())
+	}
 	h.process(h.app.pushView(v))
 	h.expect("missing platform", "idx1 linux/riscv64: no linux/riscv64 manifest")
 	if cmd := v.open(compare.Layers, content.Row{}); cmd != nil {
