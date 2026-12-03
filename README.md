@@ -420,6 +420,12 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
 9. Script mode without the TUI, e.g. `beagle ls <repo> -o json`
 10. Delete / copy / tag operations behind an explicit read-write mode
 
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for how to get started; questions and ideas
+are best placed in [Discussions](https://github.com/beagle-oci/beagle/discussions).
+
 ## License
 
 beagle is licensed under the [Apache License 2.0](LICENSE).

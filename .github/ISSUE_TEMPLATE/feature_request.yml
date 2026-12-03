@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest an idea or an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: Describe the use case or problem, not only a solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could beagle help?
+      description: Views, keys, commands, whatever you have in mind. Examples from k9s or other tools are welcome.
+  - type: input
+    id: registry
+    attributes:
+      label: Registry or artifact type
+      description: If the idea is about a specific registry or kind of artifact
+      placeholder: ECR, Helm charts, in-toto attestations, ...

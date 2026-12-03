@@ -1,0 +1,53 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please don't include credentials, tokens or private image contents.
+        Security problems go to [Security Advisories](https://github.com/beagle-oci/beagle/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect and what did you see instead? Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. beagle ghcr.io/example/app
+        2. enter on tag v1.2.3, then r
+        3. ...
+  - type: input
+    id: version
+    attributes:
+      label: beagle version
+      description: Output of `beagle --version`
+      placeholder: v0.6.1
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installed with
+      options:
+        - Homebrew
+        - install script
+        - go install
+        - built from source
+        - other
+  - type: input
+    id: os
+    attributes:
+      label: OS and terminal
+      placeholder: macOS 15, Ghostty
+  - type: input
+    id: registry
+    attributes:
+      label: Registry
+      description: Product and version, if known
+      placeholder: Harbor 2.13, Docker Hub, GHCR, Zot, Artifactory, ...
