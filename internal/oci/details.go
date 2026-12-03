@@ -81,12 +81,11 @@ func classifyNotation(t string) bool {
 	return t == "application/vnd.cncf.notary.signature"
 }
 
-// Attachments lists the referrers of desc and the cosign legacy tags among
-// tags that point at it. It costs one referrers request; cosign tags are
-// matched by name only.
-func (c *Client) Attachments(ctx context.Context, repo string, desc ocispec.Descriptor, tags []string) (Attachments, error) {
+// Attachments lists the referrers of desc and its cosign legacy tags (see
+// CosignTags).
+func (c *Client) Attachments(ctx context.Context, repo string, desc ocispec.Descriptor) (Attachments, error) {
 	var a Attachments
-	for _, st := range CosignTagsFor(desc.Digest, tags) {
+	for _, st := range c.CosignTags(ctx, repo, desc.Digest) {
 		a.add(st.Kind, FormatCosign)
 		if st.Kind == KindSignature {
 			a.SignatureRefs = append(a.SignatureRefs, SignatureRef{Format: FormatCosign, Tag: st.Tag})

@@ -40,12 +40,7 @@ type summaryField struct {
 // attachedSignatures finds the signatures of desc: its referrers and a
 // cosign legacy sha256-<hex>.sig tag.
 func attachedSignatures(ctx context.Context, c *oci.Client, repo string, desc ocispec.Descriptor) ([]oci.SignatureRef, error) {
-	var tags []string
-	legacy := strings.Replace(desc.Digest.String(), ":", "-", 1) + ".sig"
-	if _, err := c.Resolve(ctx, repo, legacy); err == nil {
-		tags = append(tags, legacy)
-	}
-	a, err := c.Attachments(ctx, repo, desc, tags)
+	a, err := c.Attachments(ctx, repo, desc)
 	return a.SignatureRefs, err
 }
 

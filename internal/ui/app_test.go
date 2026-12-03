@@ -177,6 +177,43 @@ func (h *harness) expect(name string, want ...string) string {
 	return s
 }
 
+// TestUnlistedCosignTags plays registry.k8s.io, whose tag list lacks most
+// cosign signature tags and lists some that are gone: beagle goes by what
+// resolves by name, like cosign.
+func TestUnlistedCosignTags(t *testing.T) {
+	r := ocitest.New()
+	r.Unlisted = func(tag string) bool { return strings.HasSuffix(tag, ".sig") }
+	const repo = "k8s/app"
+	cfg := r.PushBlob(repo, ocispec.MediaTypeImageConfig, []byte(`{"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":[]}}`))
+	img := ocispec.Manifest{MediaType: ocispec.MediaTypeImageManifest, Config: cfg, Layers: []ocispec.Descriptor{}}
+	img.SchemaVersion = 2
+	subject := r.PushManifest(repo, "v1", ocispec.MediaTypeImageManifest, img)
+	payload := r.PushBlob(repo, "application/vnd.dev.cosign.simplesigning.v1+json", []byte(`{"critical":{}}`))
+	sig := ocispec.Manifest{MediaType: ocispec.MediaTypeImageManifest, Config: cfg, Layers: []ocispec.Descriptor{payload}}
+	sig.SchemaVersion = 2
+	sigTag := ocitest.DigestTag(subject.Digest) + ".sig"
+	r.PushManifest(repo, sigTag, ocispec.MediaTypeImageManifest, sig)
+
+	// v2 has a signature tag in the list that does not resolve.
+	img.Annotations = map[string]string{"version": "2"}
+	v2 := r.PushManifest(repo, "v2", ocispec.MediaTypeImageManifest, img)
+	r.ListedOnly = []string{ocitest.DigestTag(v2.Digest) + ".sig"}
+
+	h := newHarness(t, r, Options{Repository: repo})
+	h.key("a") // hide sha256-* tags
+	s := h.expect("tags", "tags(k8s/app)[2]", "v1", "v2")
+	for _, line := range strings.Split(s, "\n") {
+		if strings.Contains(line, " v1 ") && !strings.Contains(line, "cosign") {
+			t.Fatalf("v1 should show its cosign signature:\n%s", s)
+		}
+		if strings.Contains(line, " v2 ") && strings.Contains(line, "cosign") {
+			t.Fatalf("v2's listed signature tag does not resolve:\n%s", s)
+		}
+	}
+	h.key("r")
+	h.expect("referrers", "….sig", "cosign tag")
+}
+
 func TestNavigation(t *testing.T) {
 	r := ocitest.New()
 	f := ocitest.Seed(r)
@@ -399,7 +436,13 @@ func TestTagColumnsHarbor(t *testing.T) {
 		t.Fatalf("latest row = %q", latest)
 	}
 
-	// Registry order lists latest first; "newest first" puts v1.0.0 on top.
+	// Registry order lists latest first; version and "newest first" sort
+	// put v1.0.0 on top.
+	h.key("o")
+	s = h.expect("by-version", "Sorted by version")
+	if strings.Index(s, "v1.0.0") > strings.Index(s, " latest ") {
+		t.Fatalf("v1.0.0 should come first when sorted by version:\n%s", s)
+	}
 	h.key("o")
 	s = h.expect("sorted", "push time")
 	if strings.Index(s, "v1.0.0") > strings.Index(s, " latest ") {

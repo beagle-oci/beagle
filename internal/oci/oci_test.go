@@ -175,18 +175,23 @@ func TestCatalogUnavailable(t *testing.T) {
 
 func TestReferrerTree(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		api    bool
-		status int
+		name     string
+		api      bool
+		status   int
+		unlisted bool // cosign tags missing from the tag list
 	}{
-		{"referrers-api", true, 0},
-		{"tag-fallback-404", false, http.StatusNotFound},
-		{"tag-fallback-405", false, http.StatusMethodNotAllowed},
+		{name: "referrers-api", api: true},
+		{name: "tag-fallback-404", status: http.StatusNotFound},
+		{name: "tag-fallback-405", status: http.StatusMethodNotAllowed},
+		{name: "cosign-tags-unlisted", api: true, unlisted: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := ocitest.New()
 			r.ReferrersAPI = tc.api
 			r.ReferrersDisabledStatus = tc.status
+			if tc.unlisted {
+				r.Unlisted = func(tag string) bool { return strings.HasSuffix(tag, ".sig") }
+			}
 			f := ocitest.Seed(r)
 			c := newClient(t, r)
 
@@ -384,12 +389,8 @@ func TestAttachmentsAndCreated(t *testing.T) {
 		f := ocitest.Seed(r)
 		c := newClient(t, r)
 		ctx := context.Background()
-		tags, err := c.Tags(ctx, f.Repo)
-		if err != nil {
-			t.Fatal(err)
-		}
 
-		a, err := c.Attachments(ctx, f.Repo, f.Index, tags)
+		a, err := c.Attachments(ctx, f.Repo, f.Index)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -399,7 +400,7 @@ func TestAttachmentsAndCreated(t *testing.T) {
 			t.Errorf("index attachments (api=%v) = %+v", api, a)
 		}
 
-		amd, err := c.Attachments(ctx, f.Repo, f.AMD64, tags)
+		amd, err := c.Attachments(ctx, f.Repo, f.AMD64)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -407,7 +408,7 @@ func TestAttachmentsAndCreated(t *testing.T) {
 			t.Errorf("amd64 signatures = %v", amd.Signatures)
 		}
 
-		arm, err := c.Attachments(ctx, f.Repo, f.ARM64, tags)
+		arm, err := c.Attachments(ctx, f.Repo, f.ARM64)
 		if err != nil {
 			t.Fatal(err)
 		}

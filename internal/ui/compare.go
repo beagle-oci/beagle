@@ -60,7 +60,7 @@ func newCompareView(old, new compareRef) *documentView {
 	}
 	v := newTableView(new.repo, crumb, subject)
 	v.titleText = "compare"
-	v.load = func(ctx context.Context, e *env) (*content.Document, ocispec.Descriptor, error) {
+	v.load = func(ctx context.Context, e *env) ([]documentPart, int, error) {
 		var sides [2]compare.Side
 		var errs [2]error
 		var wg sync.WaitGroup
@@ -69,9 +69,9 @@ func newCompareView(old, new compareRef) *documentView {
 		}
 		wg.Wait()
 		if err := errors.Join(errs[:]...); err != nil {
-			return nil, ocispec.Descriptor{}, err
+			return nil, 0, err
 		}
-		return compare.Compare(sides[0], sides[1]), ocispec.Descriptor{}, nil
+		return singleDocument(compare.Compare(sides[0], sides[1])), 0, nil
 	}
 	v.openHint = func(table string) string {
 		if table == compare.Platforms {
@@ -119,16 +119,7 @@ func loadSide(ctx context.Context, e *env, r compareRef, name string) (compare.S
 			}
 		}
 	}
-	// Cosign legacy tags are found by name; listing all tags of a large
-	// repository costs more than asking for these.
-	var tags []string
-	for _, suffix := range []string{".sig", ".att", ".sbom"} {
-		tag := strings.Replace(m.Descriptor.Digest.String(), ":", "-", 1) + suffix
-		if _, err := e.client.Resolve(ctx, r.repo, tag); err == nil {
-			tags = append(tags, tag)
-		}
-	}
-	a, _ := e.client.Attachments(ctx, r.repo, m.Descriptor, tags)
+	a, _ := e.client.Attachments(ctx, r.repo, m.Descriptor)
 	item := tagItem{attach: &a}
 	s.Attached = strings.Join(item.attachedLabels(), " ")
 	s.Signatures = signatureSummary(ctx, e, r.repo, m.Descriptor.Digest, a)

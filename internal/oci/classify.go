@@ -38,6 +38,11 @@ const (
 	AnnotationDockerReferenceDigest = "vnd.docker.reference.digest"
 	AnnotationSigstorePredicateType = "dev.sigstore.bundle.predicateType"
 	AnnotationSigstoreContent       = "dev.sigstore.bundle.content"
+	// AnnotationPredicateType is set by cosign on the layers of legacy .att
+	// manifests, one DSSE envelope per layer; BuildKit uses
+	// AnnotationInTotoPredicateType on the layers of attestation manifests.
+	AnnotationPredicateType       = "predicateType"
+	AnnotationInTotoPredicateType = "in-toto.io/predicate-type"
 )
 
 // PredicateCosignSign is the in-toto predicate type cosign (v2 with
