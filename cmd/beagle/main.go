@@ -344,7 +344,7 @@ func connect(ctx context.Context, s settings) (ui.Options, error) {
 	if err != nil {
 		return ui.Options{}, err
 	}
-	if err := client.Ping(ctx); err != nil {
+	if err := client.Ping(ctx, repo); err != nil {
 		if oci.IsUnauthorized(err) {
 			return ui.Options{}, fmt.Errorf("%s requires authentication, run 'docker login %s' (or 'oras login') first: %w", host, host, err)
 		}

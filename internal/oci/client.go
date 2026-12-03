@@ -169,8 +169,16 @@ func (c *Client) Credential(ctx context.Context) (auth.Credential, error) {
 	return c.cred(ctx, c.apiHost)
 }
 
-// Ping checks that the registry speaks the distribution API.
-func (c *Client) Ping(ctx context.Context) error {
+// Ping checks that the registry speaks the distribution API. With a
+// repository, the bearer token for the check asks for pull access to it:
+// some registries (cgr.dev, for one) hand out anonymous tokens only for a
+// repository scope and refuse a token without one.
+func (c *Client) Ping(ctx context.Context, repository string) error {
+	if repository != "" {
+		ref := c.registry.Reference
+		ref.Repository = repository
+		ctx = auth.AppendRepositoryScope(ctx, ref, auth.ActionPull)
+	}
 	return c.registry.Ping(ctx)
 }
 
@@ -199,12 +207,13 @@ func (c *Client) Repositories(ctx context.Context, limit int) ([]string, error) 
 		err = nil
 	}
 	if err != nil {
+		// The catalog is optional, and registries refuse it in many ways:
+		// 404, 405, 401, 403 or, like cgr.dev, 400. Any client error except
+		// a timeout or rate limit means: no catalog here.
 		var resp *errcode.ErrorResponse
-		if errors.As(err, &resp) {
-			switch resp.StatusCode {
-			case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden, http.StatusMethodNotAllowed:
-				return nil, fmt.Errorf("%w (HTTP %d)", ErrCatalogUnavailable, resp.StatusCode)
-			}
+		if errors.As(err, &resp) && resp.StatusCode >= 400 && resp.StatusCode < 500 &&
+			resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusRequestTimeout {
+			return nil, fmt.Errorf("%w (HTTP %d)", ErrCatalogUnavailable, resp.StatusCode)
 		}
 		return nil, err
 	}
