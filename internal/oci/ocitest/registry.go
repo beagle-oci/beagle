@@ -27,6 +27,12 @@ type Registry struct {
 	ReferrersDisabledStatus int
 	// Catalog enables /v2/_catalog.
 	Catalog bool
+	// Unlisted, if set, leaves the tags it returns true for out of the tag
+	// list; they still resolve by name. ListedOnly are tags in the tag list
+	// that do not resolve. registry.k8s.io behaves like both for cosign
+	// signature tags: its tag list comes from a regional mirror.
+	Unlisted   func(tag string) bool
+	ListedOnly []string
 	// Harbor enables a fake Harbor v2.0 API next to the registry API.
 	Harbor *HarborAPI
 	// Username and Password, if set, are required (basic auth) for every
@@ -231,8 +237,11 @@ func (r *Registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		tags := make([]string, 0, len(rp.tags))
 		for t := range rp.tags {
-			tags = append(tags, t)
+			if r.Unlisted == nil || !r.Unlisted(t) {
+				tags = append(tags, t)
+			}
 		}
+		tags = append(tags, r.ListedOnly...)
 		sort.Strings(tags)
 		writeJSON(w, "application/json", map[string]any{"name": name, "tags": tags})
 		return

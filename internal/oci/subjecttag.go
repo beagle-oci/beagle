@@ -1,9 +1,12 @@
 package oci
 
 import (
+	"context"
 	"strings"
+	"sync"
 
 	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
 // Tag schemes that encode a subject digest in the tag name.
@@ -58,15 +61,40 @@ func ParseSubjectTag(tag string) (SubjectTag, bool) {
 	return st, true
 }
 
-// CosignTagsFor returns the cosign legacy tags among tags that point at
-// subject. Referrers fallback tags are excluded: oras-go already reads them
-// when listing referrers.
-func CosignTagsFor(subject digest.Digest, tags []string) []SubjectTag {
-	var out []SubjectTag
-	for _, t := range tags {
-		st, ok := ParseSubjectTag(t)
-		if ok && st.Scheme == SchemeCosign && st.Subject == subject {
-			out = append(out, st)
+// CosignTag is a cosign legacy tag of a subject and what it resolves to.
+type CosignTag struct {
+	SubjectTag
+	Descriptor ocispec.Descriptor
+}
+
+// cosignSuffixes are the cosign legacy tag suffixes, in display order.
+var cosignSuffixes = []string{".sig", ".att", ".sbom"}
+
+// CosignTags finds the cosign legacy tags of subject, sha256-<hex>.sig,
+// .att and .sbom, by resolving them by name the way cosign does. The tag
+// list is no guide: registry.k8s.io serves it from a regional mirror that
+// lacks most signature tags and still lists some that are gone, while
+// requests for the tags themselves go to where the signatures are.
+func (c *Client) CosignTags(ctx context.Context, repo string, subject digest.Digest) []CosignTag {
+	prefix := strings.Replace(subject.String(), ":", "-", 1)
+	found := make([]*CosignTag, len(cosignSuffixes))
+	var wg sync.WaitGroup
+	for i, suffix := range cosignSuffixes {
+		st, ok := ParseSubjectTag(prefix + suffix)
+		if !ok {
+			continue
+		}
+		wg.Go(func() {
+			if desc, err := c.Resolve(ctx, repo, st.Tag); err == nil {
+				found[i] = &CosignTag{SubjectTag: st, Descriptor: desc}
+			}
+		})
+	}
+	wg.Wait()
+	var out []CosignTag
+	for _, t := range found {
+		if t != nil {
+			out = append(out, *t)
 		}
 	}
 	return out

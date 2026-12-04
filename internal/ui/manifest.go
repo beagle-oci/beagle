@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -58,11 +59,18 @@ func newManifestView(repo, reference string, desc *ocispec.Descriptor) *manifest
 	v.list = newList(
 		[]column{{title: "NAME", max: 24}, {title: "KIND", max: 12}, {title: "DIGEST", max: 19}, {title: "MEDIA TYPE", flex: 3}, {title: "SIZE", max: 10, right: true}, {title: "TITLE", flex: 1}},
 		func(e entry) []string {
-			return []string{e.role, kindLabel(e.kind), shortDigest(e.desc.Digest), e.desc.MediaType, humanSize(e.desc.Size), e.desc.Annotations[ocispec.AnnotationTitle]}
+			return []string{e.role, kindLabel(e.kind), shortDigest(e.desc.Digest), e.desc.MediaType, humanSize(e.desc.Size), layerTitle(e.desc)}
 		},
 		func(e entry) lipgloss.Style { return kindStyle(e.kind) },
 	)
 	return v
+}
+
+// layerTitle names what a layer holds: its title or, for attestations,
+// the predicate type that cosign, BuildKit or a Sigstore bundle notes on it.
+func layerTitle(d ocispec.Descriptor) string {
+	a := d.Annotations
+	return cmp.Or(a[ocispec.AnnotationTitle], a[oci.AnnotationPredicateType], a[oci.AnnotationInTotoPredicateType], a[oci.AnnotationSigstorePredicateType])
 }
 
 func (v *manifestView) crumb() string   { return "manifest" }

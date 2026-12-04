@@ -37,8 +37,10 @@ type sortMode int
 
 const (
 	sortDefault sortMode = iota
+	sortVersion
 	sortNewest
 	sortName
+	sortModes
 )
 
 type tagItem struct {
@@ -164,7 +166,6 @@ type tagsView struct {
 	baseView
 	repo         string
 	all          []*tagItem
-	names        []string
 	list         *list[*tagItem]
 	columns      []tagColumn
 	caps         meta.Capabilities
@@ -515,9 +516,11 @@ func (v *tagsView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 		}
 		return flash(flashInfo, "Hiding sha256-* tags (cosign legacy and referrers fallback)")
 	case key.Matches(msg, keys.Sort):
-		v.sort = (v.sort + 1) % 3
+		v.sort = (v.sort + 1) % sortModes
 		v.applyVisibility()
 		switch v.sort {
+		case sortVersion:
+			return flash(flashInfo, "Sorted by version, highest first")
 		case sortNewest:
 			if v.caps.Pushed {
 				return flash(flashInfo, "Sorted by push time, newest first")
@@ -585,7 +588,6 @@ func (v *tagsView) setTags(e *env, tags []string) tea.Cmd {
 	for i, it := range v.all {
 		it.order = i
 	}
-	v.names = tags
 	v.applyVisibility()
 
 	var cmds []tea.Cmd
@@ -611,6 +613,8 @@ func (v *tagsView) applyVisibility() {
 		}
 	}
 	switch v.sort {
+	case sortVersion:
+		slices.SortStableFunc(items, func(a, b *tagItem) int { return compareByVersion(a.name, b.name) })
 	case sortNewest:
 		slices.SortStableFunc(items, func(a, b *tagItem) int {
 			// Unknown times sort last; newer first.
@@ -654,7 +658,7 @@ func (v *tagsView) loadVisible(e *env) tea.Cmd {
 // and build time. On Docker Hub only a HEAD request is made for the manifest
 // because manifest GETs count against the pull rate limit.
 func (v *tagsView) resolve(e *env, it *tagItem) tea.Cmd {
-	id, gen, repo, sem, names := v.id(), v.gen, v.repo, v.sem, v.names
+	id, gen, repo, sem := v.id(), v.gen, v.repo, v.sem
 	wantCreated := !v.caps.Pushed
 	dockerHub := isDockerHub(e)
 	return func() tea.Msg {
@@ -679,7 +683,7 @@ func (v *tagsView) resolve(e *env, it *tagItem) tea.Cmd {
 			return res
 		}
 
-		a, err := e.client.Attachments(ctx, repo, res.desc, names)
+		a, err := e.client.Attachments(ctx, repo, res.desc)
 		res.attach, res.attachErr = &a, err
 		if wantCreated && m != nil {
 			res.created, _ = e.client.Created(ctx, repo, m)

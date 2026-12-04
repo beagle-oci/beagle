@@ -30,46 +30,64 @@ func hasContent(k oci.Kind) bool {
 	return false
 }
 
-// documentView shows an SBOM, provenance, vulnerability report or VEX
-// document: a summary and a filterable table of packages, materials,
-// findings or statements. Documents with several tables (an SBOM that also
-// lists vulnerabilities) switch between them with tab. The comparison of two
-// manifests is a document too (see newCompareView).
+// documentView shows SBOMs, provenance, vulnerability reports and VEX
+// documents: a summary and a filterable table of packages, materials,
+// findings or statements. tab steps through the tables of a document (an
+// SBOM that also lists vulnerabilities) and on to the next document of the
+// manifest (a cosign .att with provenance and SBOM side by side). The
+// comparison of two manifests is a document too (see newCompareView).
 type documentView struct {
 	baseView
 	repo string
 	// crumbName and subjectText name the view in the breadcrumbs and title;
 	// titleText is the title until the document names its tables.
 	crumbName, subjectText, titleText string
-	// load reads the document and the blob it came from, if any.
-	load   func(ctx context.Context, e *env) (*content.Document, ocispec.Descriptor, error)
-	source ocispec.Descriptor
-	doc    *content.Document
-	tables []content.Table
-	// table is the index of the table shown.
-	table int
-	list  *list[content.Row]
+	// load reads the documents with the layers they came from, and the
+	// index of the one to show first.
+	load func(ctx context.Context, e *env) ([]documentPart, int, error)
+	docs []documentPart
+	// tables lists every table of every document; table is the one shown.
+	tables []tableRef
+	table  int
+	list   *list[content.Row]
 	// open handles enter on a row of a table, if the view supports it;
 	// openHint describes it per table.
 	open     func(table string, r content.Row) tea.Cmd
 	openHint func(table string) string
 }
 
+// documentPart is a document and the layer it came from (empty for a
+// document beagle made, like a comparison).
+type documentPart struct {
+	doc   *content.Document
+	layer ocispec.Descriptor
+}
+
+// tableRef points at a table of one of the documents.
+type tableRef struct{ doc, table int }
+
 type documentLoadedMsg struct {
 	viewID int
-	doc    *content.Document
-	source ocispec.Descriptor
+	docs   []documentPart
+	start  int
 	err    error
 }
 
 func (m documentLoadedMsg) target() int { return m.viewID }
 
+// newDocumentView shows the documents in manifest, starting with the one in
+// layer, or the first if layer is nil.
 func newDocumentView(repo string, manifest ocispec.Descriptor, layer *ocispec.Descriptor) *documentView {
 	v := newTableView(repo, "content", repo+"@"+shortDigest(manifest.Digest))
-	v.load = func(ctx context.Context, e *env) (*content.Document, ocispec.Descriptor, error) {
-		return loadDocument(ctx, e.client, repo, manifest, layer)
+	v.load = func(ctx context.Context, e *env) ([]documentPart, int, error) {
+		return loadDocuments(ctx, e.client, repo, manifest, layer)
 	}
 	return v
+}
+
+// singleDocument is a loader result for one document without a layer.
+func singleDocument(doc *content.Document) []documentPart {
+	return []documentPart{{doc: doc}}
 }
 
 // newTableView sets up a documentView without a loader.
@@ -112,7 +130,42 @@ func (v *documentView) current() content.Table {
 	if v.table >= len(v.tables) {
 		return content.Table{}
 	}
-	return v.tables[v.table]
+	t := v.tables[v.table]
+	return v.docs[t.doc].doc.Tables()[t.table]
+}
+
+// part returns the document shown, if loaded.
+func (v *documentView) part() (documentPart, bool) {
+	if v.table >= len(v.tables) {
+		return documentPart{}, false
+	}
+	return v.docs[v.tables[v.table].doc], true
+}
+
+// setDocuments shows docs, starting with the first table of docs[start].
+func (v *documentView) setDocuments(docs []documentPart, start int) {
+	keep := v.tables != nil // a reload stays where it was
+	v.docs, v.tables = docs, nil
+	for i, p := range docs {
+		if i == start && !keep {
+			v.table = len(v.tables)
+		}
+		for j := range p.doc.Tables() {
+			v.tables = append(v.tables, tableRef{doc: i, table: j})
+		}
+	}
+	v.table = min(v.table, max(len(v.tables)-1, 0))
+	v.showTable()
+}
+
+// nextLabel names what tab shows next: a table of the same document, or
+// the next document.
+func (v *documentView) nextLabel() string {
+	next := v.tables[(v.table+1)%len(v.tables)]
+	if next.doc != v.tables[v.table].doc {
+		return v.docs[next.doc].doc.Type
+	}
+	return v.docs[next.doc].doc.Tables()[next.table].Item
 }
 
 // showTable puts the current table into the list.
@@ -137,7 +190,7 @@ func (v *documentView) title() string {
 func (v *documentView) subject() string { return v.subjectText }
 
 func (v *documentView) count() int {
-	if v.doc == nil {
+	if v.docs == nil {
 		return -1
 	}
 	return v.list.count()
@@ -145,7 +198,7 @@ func (v *documentView) count() int {
 
 func (v *documentView) hints() []hint {
 	h := []hint{{"c", "copy " + copyWhat(v.current().Item)}}
-	if v.source.Digest != "" {
+	if p, ok := v.part(); ok && p.layer.Digest != "" {
 		h = append(h, hintOf(keys.Raw))
 	}
 	h = append(h, hintOf(keys.Reload))
@@ -154,8 +207,8 @@ func (v *documentView) hints() []hint {
 			h = append([]hint{{"enter", s}}, h...)
 		}
 	}
-	if n := len(v.tables); n > 1 {
-		h = append([]hint{{"tab", v.tables[(v.table+1)%n].Item}}, h...)
+	if len(v.tables) > 1 {
+		h = append([]hint{{"tab", v.nextLabel()}}, h...)
 	}
 	return h
 }
@@ -197,46 +250,56 @@ func (v *documentView) init(e *env) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := e.timeout()
 		defer cancel()
-		doc, source, err := load(ctx, e)
-		return documentLoadedMsg{viewID: id, doc: doc, source: source, err: err}
+		docs, start, err := load(ctx, e)
+		return documentLoadedMsg{viewID: id, docs: docs, start: start, err: err}
 	}
 }
 
-// loadDocument reads and parses layer, or the first layer of manifest that
-// holds a document.
-func loadDocument(ctx context.Context, c *oci.Client, repo string, manifest ocispec.Descriptor, layer *ocispec.Descriptor) (*content.Document, ocispec.Descriptor, error) {
-	if layer != nil {
-		data, err := c.FetchBlob(ctx, repo, *layer, maxDocumentSize)
-		if err != nil {
-			return nil, *layer, err
-		}
-		doc, err := content.Parse(data)
-		return doc, *layer, err
-	}
+// loadDocuments reads the layers of manifest that hold a document and
+// returns them with the index of layer among them (0 if layer is nil). It
+// fails if none does, or if layer does not.
+func loadDocuments(ctx context.Context, c *oci.Client, repo string, manifest ocispec.Descriptor, layer *ocispec.Descriptor) ([]documentPart, int, error) {
 	m, err := c.FetchManifestReference(ctx, repo, manifest.Digest.String())
 	if err != nil {
-		return nil, manifest, err
+		return nil, 0, err
 	}
+	var docs []documentPart
+	start := 0
 	var last error
 	for _, l := range m.Layers {
-		if !isTextual(l.MediaType) || l.Size > maxDocumentSize {
+		selected := layer != nil && l.Digest == layer.Digest
+		if !selected && (!isTextual(l.MediaType) || l.Size > maxDocumentSize) {
 			continue
 		}
-		data, err := c.FetchBlob(ctx, repo, l, maxDocumentSize)
+		doc, err := loadLayer(ctx, c, repo, l)
 		if err != nil {
+			if selected {
+				return nil, 0, err
+			}
 			last = err
 			continue
 		}
-		doc, err := content.Parse(data)
-		if err == nil {
-			return doc, l, nil
+		if selected {
+			start = len(docs)
 		}
-		last = err
+		docs = append(docs, documentPart{doc: doc, layer: l})
+	}
+	if len(docs) > 0 {
+		return docs, start, nil
 	}
 	if last == nil || errors.Is(last, content.ErrUnsupported) {
-		return nil, manifest, errors.New("no SBOM, provenance, vulnerability report or VEX in this manifest")
+		return nil, 0, errors.New("no SBOM, provenance, vulnerability report or VEX in this manifest")
 	}
-	return nil, manifest, last
+	return nil, 0, last
+}
+
+// loadLayer reads and parses one layer.
+func loadLayer(ctx context.Context, c *oci.Client, repo string, layer ocispec.Descriptor) (*content.Document, error) {
+	data, err := c.FetchBlob(ctx, repo, layer, maxDocumentSize)
+	if err != nil {
+		return nil, err
+	}
+	return content.Parse(data)
 }
 
 func (v *documentView) update(e *env, msg tea.Msg) tea.Cmd {
@@ -246,10 +309,7 @@ func (v *documentView) update(e *env, msg tea.Msg) tea.Cmd {
 		if msg.err != nil {
 			return nil
 		}
-		v.doc, v.source = msg.doc, msg.source
-		v.tables = v.doc.Tables()
-		v.table = min(v.table, len(v.tables)-1)
-		v.showTable()
+		v.setDocuments(msg.docs, msg.start)
 	case tea.KeyMsg:
 		switch {
 		case key.Matches(msg, keys.NextTable):
@@ -264,10 +324,10 @@ func (v *documentView) update(e *env, msg tea.Msg) tea.Cmd {
 				return v.open(v.current().Item, row)
 			}
 		case key.Matches(msg, keys.Raw):
-			if v.source.Digest == "" {
-				return nil
+			if p, ok := v.part(); ok && p.layer.Digest != "" {
+				return push(newRawBlobView(v.repo, "content", p.layer))
 			}
-			return push(newRawBlobView(v.repo, "content", v.source))
+			return nil
 		case key.Matches(msg, keys.Copy):
 			row, ok := v.list.selected()
 			if !ok || row.Copy == "" {
@@ -283,11 +343,15 @@ func (v *documentView) update(e *env, msg tea.Msg) tea.Cmd {
 }
 
 func (v *documentView) summary() string {
-	if v.doc == nil {
+	p, ok := v.part()
+	if !ok {
 		return ""
 	}
-	fields := []summaryField{{label: "Type", value: v.doc.Type, style: &styleSubject}}
-	for _, f := range v.doc.Fields {
+	fields := []summaryField{{label: "Type", value: p.doc.Type, style: &styleSubject}}
+	if n := len(v.docs); n > 1 {
+		fields = append(fields, summaryField{label: "Document", value: fmt.Sprintf("%d of %d in this manifest", v.tables[v.table].doc+1, n)})
+	}
+	for _, f := range p.doc.Fields {
 		value := f.Value
 		if !f.Time.IsZero() {
 			value = formatTime(f.Time, f.Value)
@@ -303,7 +367,7 @@ func (v *documentView) render() string {
 	switch {
 	case v.err != nil:
 		return centered(v.width, v.height, styleError.Render(v.err.Error()))
-	case v.doc == nil:
+	case v.docs == nil:
 		return centered(v.width, v.height, styleMuted.Render("Loading…"))
 	}
 	switch t := v.current(); {

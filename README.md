@@ -53,7 +53,11 @@ With [Homebrew](https://brew.sh) on macOS:
 
 ```sh
 brew install beagle-oci/tap/beagle
+brew upgrade --cask beagle-oci/tap/beagle    # later, to update
 ```
+
+Use the full name `beagle-oci/tap/beagle` with brew: plain `beagle` is an
+unrelated formula in Homebrew's core repository.
 
 With the install script on Linux and macOS (amd64 and arm64):
 
@@ -108,6 +112,30 @@ sha256sum --ignore-missing -c checksums.txt
 # 3. Build provenance (GitHub CLI)
 gh attestation verify beagle_linux_amd64.tar.gz --repo beagle-oci/beagle
 ```
+
+## Try it
+
+No registry of your own at hand? These public images are signed keyless with
+Sigstore, and Chainguard's also carry SBOM and SLSA provenance attestations,
+for the index and for each platform image. The flags tell beagle whom to
+trust, like they do for `cosign verify`:
+
+```sh
+# Chainguard's static base image, signed by its GitHub release workflow
+beagle --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/chainguard-images/images/.github/workflows/release.yaml@refs/heads/main \
+  cgr.dev/chainguard/static
+
+# Kubernetes release images, signed by the Kubernetes release team
+beagle --certificate-oidc-issuer https://accounts.google.com \
+  --certificate-identity krel-trust@k8s-releng-prod.iam.gserviceaccount.com \
+  registry.k8s.io/kube-apiserver
+```
+
+In the tag list, `o` sorts by version with the highest first, `/` filters,
+`enter` opens a manifest with its signature check, `r` shows everything
+attached to a tag and `v` opens an SBOM or attestation from there. `esc` goes
+back and `?` lists all keys.
 
 ## Usage
 
@@ -206,6 +234,12 @@ numbers (`0`-`255`) or `#rrggbb`.
 Times are shown in local time, to the second (`2026-11-27 14:02:31`). Press
 `t` or use `:time age` to show ages (`5m`, `3d`) instead.
 
+`o` sorts the tags by version (highest first, other tags by name after
+them), by time (newest first) or by name. Details load only for the tags in
+view, so sorting by time covers the tags loaded so far, except on Harbor and
+Docker Hub, which report push times for all tags. Sorting by version needs no
+details and suits large repositories best.
+
 ### Signature verification
 
 beagle verifies cosign signatures the way `cosign verify` does for keyless
@@ -272,14 +306,19 @@ vulnerability ID or material of the selected row, and `y` shows the raw JSON.
 A CycloneDX SBOM that also lists vulnerabilities, as `trivy image --format
 cyclonedx` writes it, has two tables: `tab` switches between the packages and
 the findings (or VEX statements, if the vulnerabilities carry an analysis).
+The hint next to `tab` names what comes next.
 All VEX formats use the OpenVEX statuses (`affected`, `not_affected`, `fixed`,
 `under_investigation`), so one filter finds a status in each of them.
 
 beagle unwraps what usually sits around these documents: Sigstore bundles and
 DSSE envelopes (`cosign attest`, legacy `.att` tags) and in-toto statements.
-BuildKit keeps its attestations (`docker buildx build --sbom --provenance`) in
-an attestation manifest inside the image index: open it and press `v` on a
-layer. beagle recognizes documents by their content, not by media or
+A manifest can hold several documents, one per layer: a legacy `.att` tag
+often carries provenance and an SBOM side by side, and BuildKit keeps its
+attestations (`docker buildx build --sbom --provenance`) in an attestation
+manifest inside the image index. `v` on such a manifest shows the first
+document, and `tab` goes on to the next. `enter` shows the manifest itself
+instead: its layers, with each layer's predicate type in the TITLE column;
+`v` on a layer starts with that one. beagle recognizes documents by their content, not by media or
 predicate types, so CSAF, which has neither, is found in any artifact or
 custom attestation. Other in-toto predicates are shown as a list of keys and
 values. beagle reads documents up to 64 MiB.
@@ -326,7 +365,7 @@ users, so the header may show "version hidden".
 | `s`              | Go to the subject of a referrer                     |
 | `c`              | Copy the reference to the clipboard (OSC 52)        |
 | `a`              | Show/hide `sha256-*` tags in the tag list           |
-| `o`              | Sort tags: registry order / newest first / name     |
+| `o`              | Sort tags: registry order / version / newest / name |
 | `t`              | Show times as timestamps / age                      |
 | `←` `→` / `h` `l` | Scroll columns sideways when they do not fit       |
 | `/`              | Filter the current list                             |

@@ -115,8 +115,12 @@ install.sh           curl | sh installer for GitHub release binaries
   oras-go directly. `oci.Client` caches `remote.Repository` instances so
   oras-go remembers whether the registry supports the referrers API.
 - Referrers: oras-go falls back to the tag schema only on HTTP 404;
-  `Client.Referrers` also falls back on 400/405/501. Cosign legacy tags are
-  found by matching tag names (`CosignTagsFor`), not via the referrers API.
+  `Client.Referrers` also falls back on 400/405/501. Cosign legacy tags
+  (`.sig`, `.att`, `.sbom`) are resolved by name with HEAD requests
+  (`Client.CosignTags`), like cosign does. Never use the tag list for them:
+  registry.k8s.io serves it from a regional mirror that lacks most signature
+  tags and still lists some that are gone, but routes requests for the tags
+  themselves to the canonical region.
 - Docker Hub: manifest GETs count against the pull rate limit, so the tag list
   only issues HEAD requests there (`detailed` in `tagsView.setTags`).
 - Credentials come from the Docker config / credential helpers
@@ -198,9 +202,14 @@ install.sh           curl | sh installer for GitHub release binaries
   OpenVEX status vocabulary (CSAF `known_affected` → `affected`, ...) and
   columns, so filters work across them. A `Document` has a main `Table` and
   optionally `More` (a CycloneDX SBOM with vulnerabilities). `documentView`
-  (`v` in the referrer tree and the manifest view) reads the selected layer,
-  or the first layer that parses, capped at `maxDocumentSize`, and switches
-  tables with tab. Content is untrusted: never execute or follow anything in
+  (`v` in the referrer tree and the manifest view) reads every layer of the
+  manifest that parses (capped at `maxDocumentSize`) and starts with the
+  selected layer or the first document. tab steps through all tables of all
+  documents (a cosign `.att` with provenance and SBOM, a CycloneDX SBOM with
+  vulnerabilities). Keep it that way: `enter` shows structure (manifest,
+  layers), `v` shows content, without a list in between. The manifest view
+  labels attestation layers with their predicate type annotation
+  (`layerTitle`). Content is untrusted: never execute or follow anything in
   it, and keep the parsers tolerant of missing fields.
 - Comparing: `compare.Compare(old, new Side)` is pure (no I/O) and returns a
   `content.Document` whose tables have a `DIFF` column (`same`, `changed`,

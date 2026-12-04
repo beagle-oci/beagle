@@ -63,7 +63,7 @@ var keys = keyMap{
 	Mark:      key.NewBinding(key.WithKeys(" "), key.WithHelp("space", "mark tag")),
 	Compare:   key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "compare with mark")),
 	ToggleAll: key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "toggle sha256-* tags")),
-	Sort:      key.NewBinding(key.WithKeys("o"), key.WithHelp("o", "sort: registry/newest/name")),
+	Sort:      key.NewBinding(key.WithKeys("o"), key.WithHelp("o", "sort: registry/version/newest/name")),
 }
 
 // hint is a key shown in the header.

@@ -33,9 +33,6 @@ type TreeNode struct {
 type TreeOptions struct {
 	// MaxDepth limits recursion into referrers of referrers. Defaults to 3.
 	MaxDepth int
-	// Tags of the repository, used to find cosign legacy tags. If nil, the
-	// tags are listed from the registry.
-	Tags []string
 	// SkipPlatforms disables walking the entries of an index subject.
 	SkipPlatforms bool
 	// Concurrency limits parallel requests. Defaults to 4.
@@ -51,13 +48,6 @@ func (c *Client) ReferrerTree(ctx context.Context, repo string, subject ocispec.
 	}
 	if opts.Concurrency <= 0 {
 		opts.Concurrency = 4
-	}
-	if opts.Tags == nil {
-		tags, err := c.Tags(ctx, repo)
-		if err != nil {
-			return nil, err
-		}
-		opts.Tags = tags
 	}
 
 	w := &treeWalker{c: c, repo: repo, opts: opts, sem: make(chan struct{}, opts.Concurrency)}
@@ -124,17 +114,11 @@ func (w *treeWalker) attach(ctx context.Context, n *TreeNode, depth int) {
 		children = append(children, &TreeNode{Descriptor: r, Kind: ClassifyDescriptor(r), Source: SourceReferrer})
 	}
 
-	for _, st := range CosignTagsFor(n.Descriptor.Digest, w.opts.Tags) {
-		child := &TreeNode{Kind: st.Kind, Source: SourceCosignTag, Label: st.Tag}
-		w.sem <- struct{}{}
-		desc, err := w.c.Resolve(ctx, w.repo, st.Tag)
-		<-w.sem
-		if err != nil {
-			child.Err = err
-		} else {
-			child.Descriptor = desc
-		}
-		children = append(children, child)
+	w.sem <- struct{}{}
+	cosignTags := w.c.CosignTags(ctx, w.repo, n.Descriptor.Digest)
+	<-w.sem
+	for _, st := range cosignTags {
+		children = append(children, &TreeNode{Kind: st.Kind, Source: SourceCosignTag, Label: st.Tag, Descriptor: st.Descriptor})
 	}
 
 	var wg sync.WaitGroup

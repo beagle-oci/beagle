@@ -169,7 +169,9 @@ func TestTableNavigation(t *testing.T) {
 		t.Fatalf("j/k: cursor = %d", tv.list.cursor)
 	}
 
-	// Name sort is stable and the default order comes back.
+	// Version, time and name sort, then the default order comes back.
+	h.key("o")
+	h.expect("by-version", "Sorted by version")
 	h.key("o", "o")
 	h.expect("by-name", "Sorted by name")
 	h.key("o")

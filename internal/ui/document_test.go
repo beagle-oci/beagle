@@ -67,6 +67,9 @@ func contentRegistry(t *testing.T) *ocitest.Registry {
 	sbom := r.PushBlob(contentRepo, "application/vnd.in-toto+json",
 		[]byte(`{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://spdx.dev/Document","subject":[],"predicate":`+testdata(t, "spdx.json")+`}`))
 	provenance := r.PushBlob(contentRepo, "application/vnd.in-toto+json", []byte(testdata(t, "slsa-v02-buildkit.json")))
+	// BuildKit and cosign note the predicate type on the layer.
+	sbom.Annotations = map[string]string{oci.AnnotationInTotoPredicateType: "https://spdx.dev/Document"}
+	provenance.Annotations = map[string]string{oci.AnnotationPredicateType: "https://slsa.dev/provenance/v0.2"}
 	att := ocispec.Manifest{MediaType: ocispec.MediaTypeImageManifest, Config: cfg, Layers: []ocispec.Descriptor{sbom, provenance}}
 	att.SchemaVersion = 2
 	r.PushManifest(contentRepo, "buildx", ocispec.MediaTypeImageManifest, att)
@@ -156,15 +159,21 @@ func TestDocumentViewTables(t *testing.T) {
 func TestDocumentViewLayers(t *testing.T) {
 	r := contentRegistry(t)
 
-	// v on the manifest takes the first readable layer, v on a layer row
-	// takes that layer.
+	// The layers are labeled with their predicate types. v on the manifest
+	// shows the first document, tab goes on to the next; v on a layer row
+	// starts with that layer.
 	h := newHarness(t, r, Options{Repository: contentRepo, Reference: "buildx"})
-	h.expect("manifest", "layer 2")
+	h.expect("manifest", "layer 2", "https://spdx.dev/Document", "https://slsa.dev/provenance/v0.2")
 	h.key("v")
-	h.expect("first layer", "SBOM (SPDX 2.3)", "Predicate:", "https://spdx.dev/Document")
+	h.expect("first layer", "SBOM (SPDX 2.3)", "Predicate:", "https://spdx.dev/Document",
+		"Document:", "1 of 2 in this manifest", "<tab>", "Provenance (SLSA v0.2)")
+	h.key("tab")
+	h.expect("second document", "Provenance (SLSA v0.2)", "2 of 2", "Entry point:")
+	h.key("tab")
+	h.expect("back to the first", "SBOM (SPDX 2.3)", "1 of 2")
 	h.key("esc")
 	h.key("down", "down", "v")
-	h.expect("second layer", "Provenance (SLSA v0.2)", "Entry point:", "Dockerfile", "pkg:docker/golang@1.27-alpine")
+	h.expect("second layer", "Provenance (SLSA v0.2)", "2 of 2", "Entry point:", "Dockerfile", "pkg:docker/golang@1.27-alpine")
 
 	// An image has nothing to view.
 	h = newHarness(t, r, Options{Repository: contentRepo, Reference: "v1"})
@@ -199,12 +208,12 @@ func TestDocumentHelpers(t *testing.T) {
 	if v.title() != "content" || v.count() != -1 || v.summary() != "" {
 		t.Error("an unloaded document view")
 	}
-	v.update(&env{}, documentLoadedMsg{doc: &content.Document{Type: "cosign signature statement"}})
+	v.update(&env{}, documentLoadedMsg{docs: singleDocument(&content.Document{Type: "cosign signature statement"})})
 	v.setSize(80, 20)
 	if out := v.render(); !strings.Contains(out, "cosign signature statement") || strings.Contains(out, "No ") {
 		t.Errorf("statement without rows:\n%s", out)
 	}
-	v.update(&env{}, documentLoadedMsg{doc: &content.Document{Type: "SBOM", Table: content.Table{Item: "packages", Columns: []content.Column{{Title: "NAME"}}}}})
+	v.update(&env{}, documentLoadedMsg{docs: singleDocument(&content.Document{Type: "SBOM", Table: content.Table{Item: "packages", Columns: []content.Column{{Title: "NAME"}}}})})
 	if out := v.render(); !strings.Contains(out, "No packages.") {
 		t.Errorf("empty SBOM:\n%s", out)
 	}
