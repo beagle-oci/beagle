@@ -140,6 +140,36 @@ func TestPingWithRepositoryScope(t *testing.T) {
 	}
 }
 
+func TestSchema1(t *testing.T) {
+	r := ocitest.New()
+	ocitest.Seed(r)
+	old := r.PushManifest("demo/app", "v0.1.0", oci.MediaTypeDockerSchema1Signed, map[string]any{"schemaVersion": 1, "name": "demo/app", "tag": "v0.1.0"})
+	c := newClient(t, r)
+	ctx := context.Background()
+
+	var s1 *oci.Schema1Error
+	if _, err := c.FetchManifestReference(ctx, "demo/app", "v0.1.0"); !errors.As(err, &s1) || s1.Descriptor.Digest != old.Digest {
+		t.Fatalf("fetch: want a schema 1 error for %s, got %v", old.Digest, err)
+	}
+	if !strings.Contains(s1.Error(), "Docker schema 1") {
+		t.Errorf("error text: %s", s1.Error())
+	}
+	if _, err := c.ResolveTag(ctx, "demo/app", "v0.1.0"); !errors.As(err, &s1) {
+		t.Fatalf("resolve: want a schema 1 error, got %v", err)
+	}
+	// Fetched by descriptor, the registry serves it, but beagle does not read it.
+	if _, err := c.FetchManifest(ctx, "demo/app", s1.Descriptor); !errors.As(err, &s1) {
+		t.Fatalf("fetch by descriptor: want a schema 1 error, got %v", err)
+	}
+	// A tag that does not exist stays "not found".
+	if _, err := c.FetchManifestReference(ctx, "demo/app", "nope"); err == nil || errors.As(err, &s1) {
+		t.Fatalf("missing tag: %v", err)
+	}
+	if _, err := c.ResolveTag(ctx, "demo/app", "v1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCatalogUnavailable(t *testing.T) {
 	r := ocitest.New()
 	r.Catalog = false

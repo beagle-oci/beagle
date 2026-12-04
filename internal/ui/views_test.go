@@ -107,7 +107,7 @@ func TestCommands(t *testing.T) {
 	h := newHarness(t, r, Options{})
 
 	h.command("demo/app")
-	h.expect("bare-repo", "tags(demo/app)[3]")
+	h.expect("bare-repo", "tags(demo/app)[2]")
 	h.command("demo/app:v1.0.0")
 	h.expect("bare-ref", "manifest(demo/app:v1.0.0)")
 

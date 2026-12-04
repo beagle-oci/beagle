@@ -2,6 +2,7 @@ package ui
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -213,7 +214,7 @@ func (m tagMetaMsg) target() int     { return m.viewID }
 func (m tagVerifiedMsg) target() int { return m.viewID }
 
 func newTagsView(repo string) *tagsView {
-	v := &tagsView{repo: repo, showAttached: true, sem: make(chan struct{}, resolveConcurrency)}
+	v := &tagsView{repo: repo, sem: make(chan struct{}, resolveConcurrency)}
 	v.list = newList(nil,
 		func(t *tagItem) []string {
 			row := make([]string, len(v.columns))
@@ -394,11 +395,35 @@ func (v *tagsView) count() int    { return v.list.count() }
 func (v *tagsView) loading() bool { return v.busy || v.pending > 0 }
 
 func (v *tagsView) hints() []hint {
-	h := []hint{{"enter", "manifest"}, hintOf(keys.Referrers), hintOf(keys.Raw), hintOf(keys.Sort), hintOf(keys.ToggleAll), hintOf(keys.Copy), hintOf(keys.Mark)}
+	h := []hint{{"enter", "manifest"}, hintOf(keys.Referrers), hintOf(keys.Raw), hintOf(keys.Sort), v.toggleHint(), hintOf(keys.Copy), hintOf(keys.Mark)}
 	if m := v.markedTag(); m != nil {
 		h = append(h, hint{"d", "compare with " + m.name})
 	}
 	return h
+}
+
+// hiddenTags counts the sha256-* tags (cosign legacy and referrers
+// fallback), which the tag list hides unless a shows them.
+func (v *tagsView) hiddenTags() int {
+	n := 0
+	for _, t := range v.all {
+		if t.subject != nil {
+			n++
+		}
+	}
+	return n
+}
+
+// toggleHint offers to show the hidden sha256-* tags, with their number,
+// or to hide them again.
+func (v *tagsView) toggleHint() hint {
+	if v.showAttached {
+		return hint{"a", "hide sha256-* tags"}
+	}
+	if n := v.hiddenTags(); n > 0 {
+		return hint{"a", fmt.Sprintf("show %d sha256-* tags", n)}
+	}
+	return hint{"a", "show sha256-* tags"}
 }
 
 // markedTag returns the tag marked for comparison, if any.
@@ -670,7 +695,7 @@ func (v *tagsView) resolve(e *env, it *tagItem) tea.Cmd {
 
 		var m *oci.Manifest
 		if dockerHub {
-			res.desc, res.err = e.client.Resolve(ctx, repo, it.name)
+			res.desc, res.err = e.client.ResolveTag(ctx, repo, it.name)
 			res.kind = oci.ClassifyDescriptor(res.desc)
 			res.info = shortMediaType(res.desc.MediaType)
 		} else {
@@ -678,6 +703,13 @@ func (v *tagsView) resolve(e *env, it *tagItem) tea.Cmd {
 			if m != nil {
 				res.desc, res.kind, res.info = m.Descriptor, oci.ClassifyManifest(m), manifestInfo(m)
 			}
+		}
+		// An old Docker schema 1 manifest is no error, just a format beagle
+		// does not read.
+		var s1 *oci.Schema1Error
+		if errors.As(res.err, &s1) {
+			res.err, res.desc, res.kind, res.info = nil, s1.Descriptor, oci.KindSchema1, "Docker schema 1 (deprecated, not shown)"
+			return res
 		}
 		if res.err != nil || it.subject != nil {
 			return res
@@ -777,6 +809,9 @@ func (v *tagsView) render() string {
 		return centered(v.width, v.height, styleMuted.Render("Loading tags…"))
 	case len(v.all) == 0:
 		return centered(v.width, v.height, styleMuted.Render("No tags."))
+	case len(v.list.visible) == 0 && !v.showAttached && v.list.filter == "" && v.hiddenTags() == len(v.all):
+		return centered(v.width, v.height, styleMuted.Render(
+			"Only sha256-* tags here (cosign signatures, attestations or referrers fallback):\npress a to show them."))
 	}
 	return v.list.view()
 }

@@ -200,7 +200,6 @@ func TestUnlistedCosignTags(t *testing.T) {
 	r.ListedOnly = []string{ocitest.DigestTag(v2.Digest) + ".sig"}
 
 	h := newHarness(t, r, Options{Repository: repo})
-	h.key("a") // hide sha256-* tags
 	s := h.expect("tags", "tags(k8s/app)[2]", "v1", "v2")
 	for _, line := range strings.Split(s, "\n") {
 		if strings.Contains(line, " v1 ") && !strings.Contains(line, "cosign") {
@@ -214,6 +213,35 @@ func TestUnlistedCosignTags(t *testing.T) {
 	h.expect("referrers", "….sig", "cosign tag")
 }
 
+// TestTagListEdgeCases covers a Docker schema 1 tag, which beagle names but
+// does not read, and a repository with only sha256-* tags.
+func TestTagListEdgeCases(t *testing.T) {
+	r := ocitest.New()
+	ocitest.Seed(r)
+	r.PushManifest("demo/app", "v0.1.0", oci.MediaTypeDockerSchema1Signed, map[string]any{"schemaVersion": 1})
+	h := newHarness(t, r, Options{Repository: "demo/app"})
+	s := h.expect("schema1", "tags(demo/app)[3]", "v0.1.0", "schema1", "Docker schema 1")
+	if strings.Contains(row(t, s, "v0.1.0"), "not found") {
+		t.Fatalf("schema 1 is no error:\n%s", s)
+	}
+	h.key("/")
+	h.typeText("v0.1")
+	h.key("enter", "enter")
+	h.expect("schema1 manifest", "Docker schema 1 manifest, a format deprecated since 2017")
+
+	// Only a signature tag; its subject is untagged.
+	r = ocitest.New()
+	cfg := r.PushBlob("signed/only", ocispec.MediaTypeImageConfig, []byte(`{}`))
+	img := ocispec.Manifest{MediaType: ocispec.MediaTypeImageManifest, Config: cfg, Layers: []ocispec.Descriptor{}}
+	img.SchemaVersion = 2
+	subject := r.PushManifest("signed/only", "", ocispec.MediaTypeImageManifest, img)
+	r.PushManifest("signed/only", ocitest.DigestTag(subject.Digest)+".sig", ocispec.MediaTypeImageManifest, img)
+	h = newHarness(t, r, Options{Repository: "signed/only"})
+	h.expect("only sha256", "Only sha256-* tags here", "press a", "show 1 sha256-* tags")
+	h.key("a")
+	h.expect("shown", "tags(signed/only)[1]", ".sig")
+}
+
 func TestNavigation(t *testing.T) {
 	r := ocitest.New()
 	f := ocitest.Seed(r)
@@ -221,13 +249,17 @@ func TestNavigation(t *testing.T) {
 
 	h.expect("repos", "repositories[2]", "demo/app", "demo/chart", "<repositories>")
 
+	// sha256-* tags are hidden until a shows them.
 	h.key("enter")
-	h.expect("tags", "tags(demo/app)[3]", "v1.0.0", "latest", "linux/amd64, linux/arm64", "index",
-		f.CosignTag[:19]+"….sig", "cosign", "<tags>")
-
+	s := h.expect("tags", "tags(demo/app)[2]", "v1.0.0", "latest", "linux/amd64, linux/arm64", "index",
+		"cosign", "<tags>", "show 1 sha256-* tags")
+	if strings.Contains(s, ".sig") {
+		t.Fatalf("sha256-* tags should be hidden:\n%s", s)
+	}
+	h.key("a")
+	h.expect("tags-shown", "tags(demo/app)[3]", f.CosignTag[:19]+"….sig", "hide sha256-* tags")
 	h.key("a")
 	h.expect("tags-hidden", "tags(demo/app)[2]")
-	h.key("a")
 
 	h.key("r")
 	h.expect("referrers", "referrers(demo/app:latest)[8]",
@@ -239,7 +271,7 @@ func TestNavigation(t *testing.T) {
 		"linux/amd64", "linux/arm64", f.Index.Digest.String())
 
 	h.key("enter")
-	s := h.expect("image", "config", "layer 1", "application/vnd.oci.image.layer.v1.tar+gzip")
+	s = h.expect("image", "config", "layer 1", "application/vnd.oci.image.layer.v1.tar+gzip")
 	if strings.Contains(s, "unknown") {
 		t.Fatalf("image config and layers should have a kind:\n%s", s)
 	}
@@ -265,7 +297,7 @@ func TestFilterAndCommands(t *testing.T) {
 	ocitest.Seed(r)
 	h := newHarness(t, r, Options{Repository: "demo/app"})
 
-	h.expect("start", "tags(demo/app)[3]", "<repositories>", "<tags>")
+	h.expect("start", "tags(demo/app)[2]", "<repositories>", "<tags>")
 
 	h.key("/")
 	h.typeText("v1")
@@ -273,7 +305,7 @@ func TestFilterAndCommands(t *testing.T) {
 	h.expect("filtered", "tags(demo/app)[1] </v1>", "v1.0.0")
 
 	h.key("esc")
-	h.expect("unfiltered", "tags(demo/app)[3]")
+	h.expect("unfiltered", "tags(demo/app)[2]")
 
 	h.key(":")
 	h.typeText("repo demo/chart")
@@ -355,7 +387,7 @@ func TestHarborNavigation(t *testing.T) {
 	h.expect("repos", "repositories(demo)[2]", "demo/app", "demo/chart", "ARTIFACTS", "42", "<projects>", "<repositories>")
 
 	h.key("enter")
-	h.expect("tags", "tags(demo/app · harbor)[3]", "v1.0.0")
+	h.expect("tags", "tags(demo/app · harbor)[2]", "v1.0.0")
 
 	h.key(":")
 	h.typeText("projects")
@@ -422,7 +454,7 @@ func TestTagColumnsHarbor(t *testing.T) {
 	r.Harbor.Vulns = map[string]map[string]int{"demo/app": {"Critical": 1, "High": 2}}
 	h := newHarness(t, r, Options{Repository: "demo/app"})
 
-	s := h.expect("harbor", "tags(demo/app · harbor)[3]", "PUSHED", "PULLED", "VULNS")
+	s := h.expect("harbor", "tags(demo/app · harbor)[2]", "PUSHED", "PULLED", "VULNS")
 	if strings.Contains(s, "CREATED") {
 		t.Fatalf("Harbor shows push times instead of build times:\n%s", s)
 	}
@@ -459,7 +491,7 @@ func TestTagColumnsDockerHub(t *testing.T) {
 	hc.BaseURL = hub.Start(t)
 
 	h := newHarness(t, r, Options{Repository: "demo/app", Metadata: hc})
-	s := h.expect("hub", "tags(demo/app · docker-hub)[3]", "PUSHED", "PULLED")
+	s := h.expect("hub", "tags(demo/app · docker-hub)[2]", "PUSHED", "PULLED")
 	if strings.Contains(s, "VULNS") {
 		t.Fatalf("Docker Hub provides no scan results:\n%s", s)
 	}
@@ -473,6 +505,7 @@ func TestHorizontalScroll(t *testing.T) {
 	r.Harbor.Vulns = map[string]map[string]int{"demo/app": {"Critical": 1}}
 	h := newHarness(t, r, Options{Repository: "demo/app"})
 	h.send(tea.WindowSizeMsg{Width: 90, Height: 15})
+	h.key("a") // the long sha256-* tag name widens the TAG column
 
 	s := h.expect("narrow", "TAG", "KIND", "▶")
 	if strings.Contains(s, "VULNS") || strings.Contains(s, "◀") {

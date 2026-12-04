@@ -25,6 +25,8 @@ const (
 	// KindReferrersIndex is the index stored under the OCI 1.1 referrers
 	// tag schema (sha256-<hex>) by registries without the referrers API.
 	KindReferrersIndex
+	// KindSchema1 is a Docker schema 1 manifest, which beagle only names.
+	KindSchema1
 
 	// Blob kinds for the config and layers listed in a manifest.
 	KindConfig
@@ -72,6 +74,8 @@ func (k Kind) String() string {
 		return "artifact"
 	case KindReferrersIndex:
 		return "referrers"
+	case KindSchema1:
+		return "schema1"
 	case KindConfig:
 		return "config"
 	case KindLayer:

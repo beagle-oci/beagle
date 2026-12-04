@@ -271,7 +271,7 @@ func (c *Client) FetchManifestReference(ctx context.Context, repo, reference str
 	}
 	desc, rc, err := r.FetchReference(ctx, reference)
 	if err != nil {
-		return nil, err
+		return nil, c.schema1(ctx, repo, reference, err)
 	}
 	defer rc.Close()
 	if desc.Size > MaxManifestSize {
