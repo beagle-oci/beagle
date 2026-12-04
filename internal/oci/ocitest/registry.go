@@ -306,12 +306,31 @@ func (r *Registry) serveManifest(w http.ResponseWriter, req *http.Request, rp *r
 		writeError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest not found")
 		return
 	}
+	// Like registry.k8s.io, serve Docker schema 1 only to clients asking
+	// for it.
+	if strings.HasPrefix(s.mediaType, "application/vnd.docker.distribution.manifest.v1") && !accepts(req, s.mediaType) {
+		writeError(w, http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest not found")
+		return
+	}
 	w.Header().Set("Content-Type", s.mediaType)
 	w.Header().Set("Docker-Content-Digest", d.String())
 	w.Header().Set("Content-Length", fmt.Sprint(len(s.data)))
 	if req.Method != http.MethodHead {
 		_, _ = w.Write(s.data)
 	}
+}
+
+// accepts reports whether the Accept header of req lists mediaType.
+func accepts(req *http.Request, mediaType string) bool {
+	for _, h := range req.Header.Values("Accept") {
+		for _, t := range strings.Split(h, ",") {
+			t, _, _ = strings.Cut(t, ";")
+			if strings.TrimSpace(t) == mediaType {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func writeJSON(w http.ResponseWriter, contentType string, v any) {

@@ -140,6 +140,11 @@ install.sh           curl | sh installer for GitHub release binaries
 - Tag details load lazily: `tagsView.loadVisible` only resolves rows in and
   around the visible window; the app calls it after every update (`lazyLoader`).
   Keep per-tag work cheap (manifest, one referrers call, at most config fetch).
+- `sha256-*` tags (cosign legacy, referrers fallback) are hidden by default
+  (`showAttached`, toggled with `a`); registries such as cgr.dev keep
+  thousands of them. Docker schema 1 manifests are not read: the client asks
+  for them only after a 404 (`oci.Client.schema1`) to name them
+  (`oci.Schema1Error`, `KindSchema1`) instead of reporting "not found".
 - Cells can be styled individually (`list.cell`), e.g. green SIGNED, red VULNS.
 - `table.layout` decides the visible columns: if all fit, flex columns share
   the free space; otherwise column 0 stays put and the rest scroll sideways

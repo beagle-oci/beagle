@@ -47,6 +47,10 @@ type rawManifest struct {
 // ParseManifest parses raw manifest bytes. desc is the descriptor the
 // manifest was fetched with; its media type wins over the one in the body.
 func ParseManifest(desc ocispec.Descriptor, raw []byte) (*Manifest, error) {
+	switch desc.MediaType {
+	case MediaTypeDockerSchema1, MediaTypeDockerSchema1Signed:
+		return nil, &Schema1Error{Descriptor: desc}
+	}
 	var rm rawManifest
 	if err := json.Unmarshal(raw, &rm); err != nil {
 		return nil, fmt.Errorf("parse manifest %s: %w", desc.Digest, err)

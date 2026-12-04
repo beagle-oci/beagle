@@ -234,6 +234,12 @@ numbers (`0`-`255`) or `#rrggbb`.
 Times are shown in local time, to the second (`2026-11-27 14:02:31`). Press
 `t` or use `:time age` to show ages (`5m`, `3d`) instead.
 
+The tag list hides `sha256-*` tags at first: cosign signature, attestation
+and SBOM tags and the referrers tag fallback. What they hold shows in the
+`SIGNED` and `ATTACHED` columns and under `r`; `a` lists them too, with an
+arrow to the image they belong to (`s` opens it). Old tags in Docker's
+deprecated schema 1 format show as `schema1`; beagle does not read them.
+
 `o` sorts the tags by version (highest first, other tags by name after
 them), by time (newest first) or by name. Details load only for the tags in
 view, so sorting by time covers the tags loaded so far, except on Harbor and
@@ -364,7 +370,7 @@ users, so the header may show "version hidden".
 | `d`              | Compare the marked tag with the selected one        |
 | `s`              | Go to the subject of a referrer                     |
 | `c`              | Copy the reference to the clipboard (OSC 52)        |
-| `a`              | Show/hide `sha256-*` tags in the tag list           |
+| `a`              | Show/hide `sha256-*` tags (hidden at first)         |
 | `o`              | Sort tags: registry order / version / newest / name |
 | `t`              | Show times as timestamps / age                      |
 | `←` `→` / `h` `l` | Scroll columns sideways when they do not fit       |

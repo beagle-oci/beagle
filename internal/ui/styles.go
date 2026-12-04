@@ -103,7 +103,7 @@ func kindStyle(k oci.Kind) lipgloss.Style {
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("75"))
 	case oci.KindArtifact:
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("152"))
-	case oci.KindReferrersIndex, oci.KindEmpty:
+	case oci.KindReferrersIndex, oci.KindEmpty, oci.KindSchema1:
 		return styleMuted
 	default:
 		return styleRow

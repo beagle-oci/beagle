@@ -139,7 +139,7 @@ func TestSignatureVerificationInManifestView(t *testing.T) {
 	h.expect("signature", "Verification:", "✓ verified (cosign)", alice)
 
 	// The cosign legacy tag knows its subject from its name.
-	h.key("esc", "esc", "esc")
+	h.key("esc", "esc", "esc", "a")
 	screen := h.expect("tags", "tags(signed/app)")
 	sigTag := ""
 	for _, line := range strings.Split(screen, "\n") {
