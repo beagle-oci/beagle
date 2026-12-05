@@ -244,9 +244,13 @@ func chooseSettings(cfg *config.Config, name string, args []string) (settings, e
 		}
 		s := fromContext(c)
 		if len(args) == 1 {
-			// The argument is a repository in the context's registry.
+			// The argument is a repository in the context's registry,
+			// possibly named with the registry (under any of its names).
 			host, _, _ := config.ParseTarget(c.Registry)
-			s.target = host + "/" + strings.TrimPrefix(args[0], host+"/")
+			s.target = args[0]
+			if h, _, _ := config.ParseTarget(args[0]); !strings.EqualFold(h, host) {
+				s.target = host + "/" + args[0]
+			}
 		}
 		return s, nil
 	case len(args) == 1:

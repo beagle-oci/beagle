@@ -67,7 +67,7 @@ func TestParse(t *testing.T) {
 
 	for host, want := range map[string]string{
 		"harbor.example.com": "prod", "HARBOR.example.com": "prod", "docker.io": "hub",
-		"registry-1.docker.io": "hub", "localhost:5050": "local", "ghcr.io": "",
+		"registry-1.docker.io": "hub", "hub.docker.com": "hub", "localhost:5050": "local", "ghcr.io": "",
 	} {
 		ctx, ok := c.ForRegistry(host)
 		if got := ""; ok {
@@ -171,6 +171,31 @@ func TestParseTarget(t *testing.T) {
 		"registry:5000/a/b/c":            {"registry:5000", "a/b/c", ""},
 	} {
 		if h, r, ref := ParseTarget(in); [3]string{h, r, ref} != want {
+			t.Errorf("ParseTarget(%s) = %s %s %s", in, h, r, ref)
+		}
+	}
+}
+
+// Docker Hub goes by docker.io under any name, and URLs of its website name
+// a repository.
+func TestParseTargetDockerHub(t *testing.T) {
+	for in, want := range map[string][2]string{
+		"index.docker.io/library/nginx:1.27":                                                 {"library/nginx", "1.27"},
+		"Registry-1.Docker.io/library/nginx":                                                 {"library/nginx", ""},
+		"registry.hub.docker.com/bitnami/redis":                                              {"bitnami/redis", ""},
+		"hub.docker.com":                                                                     {"", ""},
+		"hub.docker.com/library/nginx@sha256:abc":                                            {"library/nginx", "sha256:abc"},
+		"https://hub.docker.com/_/nginx":                                                     {"library/nginx", ""},
+		"https://hub.docker.com/_/nginx/tags?name=1.27":                                      {"library/nginx", ""},
+		"hub.docker.com/_/nginx:1.27":                                                        {"library/nginx", "1.27"},
+		"https://hub.docker.com/r/bitnami/redis/tags":                                        {"bitnami/redis", ""},
+		"https://hub.docker.com/r/bitnami/redis#about":                                       {"bitnami/redis", ""},
+		"https://hub.docker.com/u/bitnami":                                                   {"", ""},
+		"https://hub.docker.com/orgs/bitnami/repositories":                                   {"", ""},
+		"https://hub.docker.com/layers/library/nginx/1.27":                                   {"library/nginx", "1.27"},
+		"https://hub.docker.com/layers/library/nginx/1.27/images/sha256-abc?context=explore": {"library/nginx", "sha256:abc"},
+	} {
+		if h, r, ref := ParseTarget(in); h != "docker.io" || [2]string{r, ref} != want {
 			t.Errorf("ParseTarget(%s) = %s %s %s", in, h, r, ref)
 		}
 	}

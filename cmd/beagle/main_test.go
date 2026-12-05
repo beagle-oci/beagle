@@ -258,6 +258,36 @@ func TestSetupVerification(t *testing.T) {
 	}
 }
 
+func TestChooseSettingsDockerHub(t *testing.T) {
+	cfg := &config.Config{Contexts: []config.Context{{Name: "hub", Registry: "docker.io", NoVerify: true}, {Name: "local", Registry: "localhost:5050"}}}
+	for _, c := range []struct {
+		context, arg, target string
+	}{
+		{"hub", "library/nginx", "docker.io/library/nginx"},
+		{"hub", "docker.io/library/nginx", "docker.io/library/nginx"},
+		{"hub", "index.docker.io/library/nginx", "index.docker.io/library/nginx"},
+		{"hub", "https://hub.docker.com/_/nginx", "https://hub.docker.com/_/nginx"},
+		{"local", "LOCALHOST:5050/demo/app", "LOCALHOST:5050/demo/app"},
+		{"", "https://hub.docker.com/r/bitnami/redis", "https://hub.docker.com/r/bitnami/redis"},
+	} {
+		var args []string
+		if c.arg != "" {
+			args = []string{c.arg}
+		}
+		s, err := chooseSettings(cfg, c.context, args)
+		if err != nil || s.target != c.target {
+			t.Errorf("--context %q %s: target %q, err %v", c.context, c.arg, s.target, err)
+		}
+		if host, _, _ := config.ParseTarget(s.target); c.context == "hub" && host != "docker.io" {
+			t.Errorf("%s: host %q", c.arg, host)
+		}
+	}
+	// A website URL takes the settings of the docker.io context.
+	if s, _ := chooseSettings(cfg, "", []string{"https://hub.docker.com/r/bitnami/redis"}); !s.verify.disabled {
+		t.Error("the docker.io context does not apply to a hub.docker.com URL")
+	}
+}
+
 func TestSetupNotation(t *testing.T) {
 	isolate(t)
 	r := ocitest.New()
