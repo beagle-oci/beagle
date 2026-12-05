@@ -35,7 +35,10 @@ type csafDocument struct {
 		Branches         []csafBranch  `json:"branches"`
 		FullProductNames []csafProduct `json:"full_product_names"`
 		Relationships    []struct {
-			FullProductName csafProduct `json:"full_product_name"`
+			Category                  string      `json:"category"`
+			ProductReference          string      `json:"product_reference"`
+			RelatesToProductReference string      `json:"relates_to_product_reference"`
+			FullProductName           csafProduct `json:"full_product_name"`
 		} `json:"relationships"`
 		ProductGroups []struct {
 			GroupID    string   `json:"group_id"`
@@ -51,8 +54,11 @@ type csafBranch struct {
 }
 
 type csafProduct struct {
-	Name      string `json:"name"`
-	ProductID string `json:"product_id"`
+	Name                        string `json:"name"`
+	ProductID                   string `json:"product_id"`
+	ProductIdentificationHelper struct {
+		Purl string `json:"purl"`
+	} `json:"product_identification_helper"`
 }
 
 // csafProducts names the products and groups a flag, threat or remediation
@@ -130,6 +136,7 @@ func parseCSAF(data []byte) (*Document, error) {
 	}
 
 	names := d.productNames()
+	vexProducts := d.vexProducts()
 	groups := map[string][]string{}
 	for _, g := range d.ProductTree.ProductGroups {
 		groups[g.GroupID] = g.ProductIDs
@@ -147,12 +154,17 @@ func parseCSAF(data []byte) (*Document, error) {
 	}
 
 	counts := map[string]int{}
+	released := parseTime(d.Document.Tracking.CurrentReleaseDate)
 	for _, v := range d.Vulnerabilities {
 		id := v.CVE
 		if id == "" && len(v.IDs) > 0 {
 			id = v.IDs[0].Text
 		}
 		id = cmp.Or(id, oneLine(v.Title))
+		vulns := []string{v.CVE}
+		for _, i := range v.IDs {
+			vulns = append(vulns, i.Text)
+		}
 		// why says, per product, why it is not affected or what to do.
 		why := func(status, product string) string {
 			switch status {
@@ -187,6 +199,11 @@ func parseCSAF(data []byte) (*Document, error) {
 						reasons = append(reasons, r)
 					}
 					products[r] = append(products[r], cmp.Or(names[p], p))
+					if vp, ok := vexProducts(p); ok && slices.Contains(vexStatuses, s.status) {
+						doc.statements = append(doc.statements, vexStatement{
+							vulns: vulns, products: []vexProduct{vp}, status: s.status, why: r, time: released,
+						})
+					}
 				}
 			}
 			for _, r := range reasons {
@@ -214,6 +231,61 @@ func parseCSAF(data []byte) (*Document, error) {
 	doc.Fields = append(doc.Fields, field("Severity", d.Document.AggregateSeverity.Text)...)
 	doc.Fields = append(doc.Fields, Field{Label: "Statements", Value: statusSummary(counts)})
 	return doc, nil
+}
+
+// vexProducts returns a function that turns a product ID into what a VEX
+// statement is about: a relationship (a component that is part of a
+// product) is the product narrowed to the component, and a product with a
+// purl the artifact or package it names. A product known only by name
+// cannot be told apart from other versions of it: ok is false then.
+func (d *csafDocument) vexProducts() func(id string) (vexProduct, bool) {
+	purls := map[string]string{}
+	add := func(p csafProduct) {
+		if p.ProductID != "" && p.ProductIdentificationHelper.Purl != "" {
+			purls[p.ProductID] = p.ProductIdentificationHelper.Purl
+		}
+	}
+	var walk func([]csafBranch)
+	walk = func(bs []csafBranch) {
+		for _, b := range bs {
+			if b.Product != nil {
+				add(*b.Product)
+			}
+			walk(b.Branches)
+		}
+	}
+	walk(d.ProductTree.Branches)
+	for _, p := range d.ProductTree.FullProductNames {
+		add(p)
+	}
+	names := d.productNames()
+	components := map[string]string{}
+	for _, r := range d.ProductTree.Relationships {
+		if id := r.FullProductName.ProductID; id != "" && r.ProductReference != "" {
+			components[id] = r.ProductReference
+		}
+	}
+	relatesTo := map[string]string{}
+	for _, r := range d.ProductTree.Relationships {
+		relatesTo[r.FullProductName.ProductID] = r.RelatesToProductReference
+	}
+	return func(id string) (vexProduct, bool) {
+		if c, ok := components[id]; ok {
+			// The component's version tells products apart; a purl of the
+			// product pins it, too.
+			p := vexProduct{artifact: true}
+			if purl, ok := purls[relatesTo[id]]; ok {
+				p = productOf(purl)
+				p.artifact = true
+			}
+			p.subcomponents = []vexProduct{packageOf(cmp.Or(purls[c], names[c], c))}
+			return p, true
+		}
+		if p, ok := purls[id]; ok {
+			return productOf(p), true
+		}
+		return vexProduct{}, false
+	}
 }
 
 // productNames maps product IDs to names, from the branches, the full

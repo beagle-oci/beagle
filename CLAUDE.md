@@ -79,6 +79,7 @@ internal/content/    parses SBOMs, provenance, scan reports and VEX into tables,
   content.go         Document model (fields + tables), Parse (unwraps bundles, DSSE, in-toto statements), generic predicates
   sbom.go provenance.go vuln.go csaf.go   SPDX/CycloneDX, SLSA v0.2/v1, SARIF/Trivy/cosign vuln/OpenVEX, CSAF 2.0
   cdxvulns.go        CycloneDX vulnerabilities: findings, or VEX statements when analyzed
+  vex.go             ApplyVEX: marks findings with the VEX statements that cover them (purl matching)
   testdata/          real-world shaped samples of every format
 internal/compare/    compares two manifests into a content.Document (overview, platforms, layers, config)
 internal/sigverify/  cosign signature verification with sigstore-go (bundles, legacy .sig tags),
@@ -91,6 +92,7 @@ internal/ui/         Bubble Tea UI
   projects.go repos.go tags.go manifest.go referrers.go raw.go contexts.go   the screens
   verify.go          signature verification in the manifest view
   document.go        content viewer (v): a content.Document as summary + table
+  vex.go             finds the VEX attached to a report's subject and applies it (content.ApplyVEX)
   compare.go         compare view (space + d, :diff): loads both sides, renders via documentView
   layout.go help.go styles.go keys.go
 hack/seed/           dev tool that pushes demo content to a registry
@@ -233,6 +235,23 @@ install.sh           curl | sh installer for GitHub release binaries
   labels attestation layers with their predicate type annotation
   (`layerTitle`). Content is untrusted: never execute or follow anything in
   it, and keep the parsers tolerant of missing fields.
+- VEX on findings: findings rows carry an unexported `*finding` (with purl
+  where the report has one) and VEX documents unexported `vexStatement`s
+  (vulnerability and aliases, products, status, why, time), filled by every
+  VEX parser. `content.ApplyVEX(report, vex, subjects...)` adds a VEX column
+  before TITLE (only if a statement matched), sets `Row.VEX`, recounts the
+  Findings field and adds a VEX field; the latest statement wins. Products
+  are the artifact (purls of type oci/docker, IRIs, a CycloneDX BOM's own
+  component), optionally narrowed by subcomponents, or a package; an
+  artifact pinned to a digest only matches the subjects, and CSAF products
+  without a purl are ignored, since they cannot be told apart from other
+  versions. Matching errs on the side of not hiding a finding.
+  `ui/vex.go` collects the VEX: other layers of the same manifest, then
+  referrers and cosign `.att` tags of the report's subject and, from the
+  referrer tree, its ancestors (`ancestors`). It picks candidates by type
+  (`mayHoldVEX`, `wantLayer`) so SBOMs are not downloaded; CycloneDX is
+  read up to `maxVEXProbe`. `documentView` hides `Row.Resolved()` rows
+  unless `a` toggles `showResolved`.
 - Comparing: `compare.Compare(old, new Side)` is pure (no I/O) and returns a
   `content.Document` whose tables have a `DIFF` column (`same`, `changed`,
   `added`, `removed` in `Row.Severity` too, which `severityStyle` colors).
@@ -285,7 +304,9 @@ install.sh           curl | sh installer for GitHub release binaries
   `internal/ui/verify_test.go` pushes signed
   images to `ocitest` (`signedRegistry`), `document_test.go` SBOMs, reports,
   VEX, a signed provenance and a BuildKit attestation manifest
-  (`contentRegistry`). `internal/content` tests parse the files in `testdata`.
+  (`contentRegistry`), `vex_test.go` an index whose reports have VEX
+  attached in every way (`vexRegistry`). `internal/content` tests parse the
+  files in `testdata`.
 - Coverage: `make cover` / CI summary. It counts cross-package coverage and
   excludes `ocitest` and `hack/`. Keep it at or above ~90 %; new code comes
   with tests.

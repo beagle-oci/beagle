@@ -281,12 +281,17 @@ func (v *referrersView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 		if d.Digest == "" {
 			return nil
 		}
-		return push(newManifestView(v.repo, d.Digest.String(), &d))
+		// A cosign legacy tag names the subject, a digest does not.
+		ref := d.Digest.String()
+		if sel.Node.Source == oci.SourceCosignTag && sel.Node.Label != "" {
+			ref = sel.Node.Label
+		}
+		return push(newManifestView(v.repo, ref, &d))
 	case key.Matches(msg, keys.View):
 		if d.Digest == "" {
 			return nil
 		}
-		return push(newDocumentView(v.repo, d, nil))
+		return push(newDocumentView(v.repo, d, nil, ancestors(v.tree, sel.Node)...))
 	case key.Matches(msg, keys.Raw):
 		if d.Digest == "" {
 			return nil
@@ -313,4 +318,33 @@ func (v *referrersView) render() string {
 		return centered(v.width, v.height, styleMuted.Render("Walking referrers…"))
 	}
 	return v.list.view()
+}
+
+// ancestors returns the digests of the nodes above n in the tree, its
+// parent first: what n is attached to, and the index of a platform image.
+func ancestors(root, n *oci.TreeNode) []digest.Digest {
+	var path []*oci.TreeNode
+	var find func(*oci.TreeNode) bool
+	find = func(t *oci.TreeNode) bool {
+		if t == n {
+			return true
+		}
+		for _, c := range t.Children {
+			if find(c) {
+				path = append(path, t)
+				return true
+			}
+		}
+		return false
+	}
+	if root == nil || !find(root) {
+		return nil
+	}
+	var out []digest.Digest
+	for _, p := range path {
+		if p.Descriptor.Digest != "" {
+			out = append(out, p.Descriptor.Digest)
+		}
+	}
+	return out
 }

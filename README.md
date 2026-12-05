@@ -340,6 +340,21 @@ The hint next to `tab` names what comes next.
 All VEX formats use the OpenVEX statuses (`affected`, `not_affected`, `fixed`,
 `under_investigation`), so one filter finds a status in each of them.
 
+A vulnerability report shows what VEX documents say about its findings, if
+they are attached to the same image: as referrers, as `cosign attest`
+attestations (also legacy `.att` tags) or in the same manifest. Opened from
+the referrer tree, VEX attached to the image index applies to the reports of
+its platform images too. A VEX column names the status of the latest
+statement that covers each finding, with its justification or action, and
+the summary counts the findings that remain open. Findings that are
+`not_affected` or `fixed` are hidden; `a` shows them, dimmed. A statement
+covers a finding when it names the vulnerability (or an alias, such as a
+GHSA ID) and either the package (by purl, or by name and version) or the
+image itself; a statement about an image pinned to another digest
+(`pkg:oci/app@sha256:…`) does not count, and neither does a CSAF product
+known only by name. beagle reads CycloneDX attestations up to 1 MiB to find
+out whether they are VEX, and never downloads larger SBOMs for it.
+
 beagle unwraps what usually sits around these documents: Sigstore bundles and
 DSSE envelopes (`cosign attest`, legacy `.att` tags) and in-toto statements.
 A manifest can hold several documents, one per layer: a legacy `.att` tag
@@ -410,7 +425,7 @@ limit, so signatures are verified when you open a manifest.
 | `d`              | Compare the marked tag with the selected one        |
 | `s`              | Go to the subject of a referrer                     |
 | `c`              | Copy the reference to the clipboard (OSC 52)        |
-| `a`              | Show/hide `sha256-*` tags (hidden at first)         |
+| `a`              | Show/hide `sha256-*` tags (hidden at first), or findings resolved by VEX |
 | `o`              | Sort tags: registry order / version / newest / name |
 | `t`              | Show times as timestamps / age                      |
 | `←` `→` / `h` `l` | Scroll columns sideways when they do not fit       |
@@ -456,7 +471,9 @@ its trust root to `bin/demo-trusted-root.json`. `v0.9.0` carries a signature
 from another instance and shows up as invalid. `demo/chart:0.2.0` is signed
 with a key; `make seed` writes its public key to `bin/demo-cosign.pub`. The
 amd64 image of `v1.0.0` also has a Notation signature from a demo CA, whose
-trust store and trust policy go to `bin/demo-notation`.
+trust store and trust policy go to `bin/demo-notation`. The Trivy scan of
+`v0.9.0` and the SARIF report of the arm64 image of `v1.0.0` come with VEX
+documents that resolve two findings each.
 
 `make seed` also writes `bin/demo-config.yaml` with contexts for the demo,
 which `make run-demo` uses. Its context `demo` expects
@@ -493,8 +510,8 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
    signer, policies per repository) and Notation (trust policy and store)
 2. SBOM, attestation and vulnerability report viewer (`v`): done for SPDX,
    CycloneDX (SBOM, vulnerabilities and VEX), SLSA provenance, SARIF, Trivy
-   JSON, OpenVEX and CSAF; next is applying VEX statements to the findings of
-   a scan report
+   JSON, OpenVEX and CSAF, with attached VEX applied to the findings of scan
+   reports
 3. Config file with registry contexts like kubeconfig (`:ctx`), per-registry
    settings, signature policies per repository, skins and aliases: done
 4. Compare two tags (layers, config, platforms, signatures): done
