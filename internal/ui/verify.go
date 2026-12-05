@@ -134,6 +134,10 @@ func (vf *verification) fields() []summaryField {
 		status += ")"
 	case sigverify.Untrusted:
 		status = "! valid, but not the expected signer"
+		if r.Format == oci.FormatNotation {
+			// Notation also distrusts unknown certificate authorities.
+			status = "! valid, but not trusted by the Notation trust policy"
+		}
 	case sigverify.Invalid:
 		status = "✗ invalid: " + r.Reason
 	default:
@@ -161,11 +165,15 @@ func (vf *verification) fields() []summaryField {
 		out = append(out, summaryField{label: "Source", value: src})
 	}
 	if !r.Time.IsZero() {
-		logged := formatTime(r.Time, "")
+		label, when := "Logged", formatTime(r.Time, "")
 		if r.LogIndex >= 0 {
-			logged += fmt.Sprintf("  (log index %d)", r.LogIndex)
+			when += fmt.Sprintf("  (log index %d)", r.LogIndex)
 		}
-		out = append(out, summaryField{label: "Logged", value: logged})
+		if r.Format == oci.FormatNotation {
+			// The signer's clock, or a timestamp authority's.
+			label = "Signed at"
+		}
+		out = append(out, summaryField{label: label, value: when})
 	}
 	if r.Status == sigverify.Untrusted {
 		out = append(out, summaryField{label: "Expected", value: r.Expected, style: &styleHigh})

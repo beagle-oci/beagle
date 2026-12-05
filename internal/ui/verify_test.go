@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"crypto/x509/pkix"
 	"strings"
+	"sync"
 	"testing"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -37,6 +39,31 @@ func must(t *testing.T) func([]byte, error) []byte {
 		}
 		return b
 	}
+}
+
+// notationCA signs the notation image of signedRegistry.
+var notationCA = sync.OnceValues(func() (*sigtest.Notation, error) {
+	return sigtest.NewNotation("beagle", pkix.Name{CommonName: "release", Organization: []string{"beagle.example"}, Province: []string{"WA"}, Country: []string{"US"}})
+})
+
+// withNotation verifies like sigverify.New(s.Material()) plus Notation
+// signatures from notationCA.
+func withNotation(t *testing.T, s *sigtest.Sigstore) *sigverify.Verifier {
+	t.Helper()
+	ca, err := notationCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	policy := []sigtest.TrustPolicy{{Name: "beagle", RegistryScopes: []string{"*"}, Level: "strict", Stores: []string{"ca:beagle"}}}
+	if err := sigtest.WriteNotationConfig(dir, policy, ca); err != nil {
+		t.Fatal(err)
+	}
+	n, err := sigverify.LoadNotation(dir, "registry.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sigverify.New(s.Material(), sigverify.WithNotation(n))
 }
 
 // bundleAnn are the annotations cosign v3 puts on signature bundles.
@@ -83,7 +110,11 @@ func signedRegistry(t *testing.T) (*ocitest.Registry, *sigtest.Sigstore) {
 	r.PushManifest(signedRepo, strings.Replace(legacy.Digest.String(), ":", "-", 1)+".sig", ocispec.MediaTypeImageManifest, sig)
 
 	notation := image("notation")
-	ocitest.PushArtifact(r, signedRepo, notation, "application/vnd.cncf.notary.signature", nil, "application/jose+json", `{"payload":"x"}`)
+	ca, err := notationCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ocitest.PushArtifact(r, signedRepo, notation, "application/vnd.cncf.notary.signature", nil, sigverify.MediaTypeJWS, string(must(t)(ca.Sign(notation))))
 
 	image("unsigned")
 	return r, s
@@ -107,6 +138,12 @@ func TestSignatureVerificationInTagList(t *testing.T) {
 	if r := row(t, screen, "│ unsigned "); strings.ContainsAny(r, "✓✗?•") {
 		t.Errorf("unsigned row shows a signature: %q", r)
 	}
+
+	h = newHarness(t, r, Options{Repository: signedRepo, Verifier: withNotation(t, s)})
+	screen = h.expect("tags with notation", "Notation trust policy beagle")
+	if r := row(t, screen, "│ notation "); !strings.Contains(r, "✓ notation") {
+		t.Errorf("notation row %q", r)
+	}
 }
 
 func TestSignatureVerificationInManifestView(t *testing.T) {
@@ -120,7 +157,7 @@ func TestSignatureVerificationInManifestView(t *testing.T) {
 		{"good", []string{"Signatures:", "✓ verified (cosign)", "Signed by:", alice, issuer, "Logged:", "log index"}},
 		{"legacy", []string{"Signatures:", "✓ verified (cosign)", alice}},
 		{"bad", []string{"Signatures:", "✗ invalid:"}},
-		{"notation", []string{"Signatures:", "? not verified: notation signatures are not verified yet"}},
+		{"notation", []string{"Signatures:", "? not verified: no Notation trust policy"}},
 		{"unsigned", []string{"Signatures:", "none"}},
 	} {
 		t.Run(c.ref, func(t *testing.T) {
@@ -130,9 +167,12 @@ func TestSignatureVerificationInManifestView(t *testing.T) {
 		})
 	}
 
+	h := newHarness(t, r, Options{Repository: signedRepo, Reference: "notation", Verifier: withNotation(t, s)})
+	h.expect("notation verified", "Signatures:", "✓ verified (notation)", "Signed by:", "CN=release,O=beagle.example,ST=WA,C=US", "CN=beagle CA", "Signed at:")
+
 	// From the referrer tree into the signature itself.
 	opts.Reference = "good"
-	h := newHarness(t, r, opts)
+	h = newHarness(t, r, opts)
 	h.key("r")
 	h.expect("referrers", "referrers(signed/app:good)", "signature")
 	h.key("down", "enter")
@@ -169,13 +209,20 @@ func TestVerificationOfLegacyTagAndNotation(t *testing.T) {
 	h = newHarness(t, r, Options{Repository: signedRepo, Reference: sigTag, Verifier: v})
 	h.expect("legacy-sig", "Verification:", "✓ verified (cosign)", alice)
 
-	// A notation signature is shown as not verifiable.
+	// A notation signature without a trust policy is not verifiable.
 	notation := r.Resolve(t, signedRepo, "notation")
 	h = newHarness(t, r, Options{Repository: signedRepo, Reference: "notation", Verifier: v})
 	h.key("r")
 	h.expect("notation-referrers", "notary")
 	h.key("down", "enter")
-	h.expect("notation-sig", "Verification:", "? not verified: notation", notation.Encoded()[:12])
+	h.expect("notation-sig", "Verification:", "? not verified: no Notation trust policy", notation.Encoded()[:12])
+
+	// With one, the signature checks out.
+	h = newHarness(t, r, Options{Repository: signedRepo, Reference: "notation", Verifier: withNotation(t, s)})
+	h.key("r")
+	h.expect("notation-referrers", "notary")
+	h.key("down", "enter")
+	h.expect("notation-sig verified", "Verification:", "✓ verified (notation)", "CN=release")
 }
 
 func TestAttestationVerification(t *testing.T) {
@@ -216,6 +263,14 @@ func TestVerificationFields(t *testing.T) {
 	if len(got) != 3 || got[2].label != "Source" || got[2].value != "https://github.com/beagle-oci/beagle @ 0123456789ab" {
 		t.Errorf("CI identity = %+v", got)
 	}
+	notation := &verification{label: "Verification", state: stateDone, result: sigverify.Result{
+		Status: sigverify.Untrusted, Format: oci.FormatNotation, LogIndex: -1,
+		Signer: "CN=release", Issuer: "CN=other CA", Expected: "Notation policy apps (any identity, trust stores ca:beagle)",
+	}}
+	got = notation.fields()
+	if len(got) != 3 || !strings.Contains(got[0].value, "not trusted by the Notation trust policy") || got[1].value != "CN=release  (CN=other CA)" || got[2].label != "Expected" {
+		t.Errorf("untrusted Notation signature = %+v", got)
+	}
 }
 
 func TestSignatureVerificationInReferrerTree(t *testing.T) {
@@ -235,9 +290,15 @@ func TestSignatureVerificationInReferrerTree(t *testing.T) {
 		})
 	}
 
+	h := newHarness(t, r, Options{Repository: signedRepo, Reference: "notation", Verifier: withNotation(t, s)})
+	h.key("r")
+	if line := row(t, h.expect("referrers with notation", "VERIFIED", "signature"), " signature "); !strings.Contains(line, " ✓ ") {
+		t.Fatalf("notation signature row %q", line)
+	}
+
 	// Without verification there is no VERIFIED column.
 	opts.Verifier, opts.Reference = nil, "good"
-	h := newHarness(t, r, opts)
+	h = newHarness(t, r, opts)
 	h.key("r")
 	if screen := h.expect("referrers-off", "signature"); strings.Contains(screen, "VERIFIED") {
 		t.Fatalf("VERIFIED column without verification:\n%s", screen)

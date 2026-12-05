@@ -89,7 +89,14 @@ type verifySettings struct {
 	keysFrom, identityFrom string
 	policies               []config.Policy
 	policiesFrom           string
+	// notationDir holds a Notation trust policy and trust store; empty
+	// means notation's own configuration, if it has a trust policy.
+	notationDir, notationFrom string
 }
+
+// defaultNotationDir is where notation keeps its configuration; tests
+// change it.
+var defaultNotationDir = sigverify.DefaultNotationDir
 
 // fromContext takes the settings of a context.
 func fromContext(c *config.Context) settings {
@@ -110,6 +117,8 @@ func fromContext(c *config.Context) settings {
 			identityFrom: in + "certificate-identity(-regexp) and certificate-oidc-issuer(-regexp)",
 			policies:     c.Policies,
 			policiesFrom: in,
+			notationDir:  c.NotationConfig,
+			notationFrom: in + "notation-config",
 		},
 	}
 }
@@ -137,13 +146,14 @@ func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
 	var cli settings
 	cli.verify.rootFrom, cli.verify.keysFrom = "--sigstore-root", "--key"
 	cli.verify.identityFrom = "--certificate-identity(-regexp) and --certificate-oidc-issuer(-regexp)"
+	cli.verify.notationFrom = "--notation-config"
 	configPath := fs.String("config", "", "read contexts, aliases and skin from this `file` (default ~/.config/beagle/config.yaml)")
 	contextName := fs.String("context", "", "use this context of the config file")
 	fs.BoolVar(&cli.plainHTTP, "plain-http", false, "use HTTP instead of HTTPS (default for localhost)")
 	fs.BoolVar(&cli.https, "https", false, "force HTTPS, even for localhost")
 	fs.BoolVar(&cli.insecure, "insecure", false, "skip TLS certificate verification")
 	fs.BoolVar(&cli.noHarbor, "no-harbor", false, "do not use the Harbor API, even if the registry is Harbor")
-	fs.BoolVar(&cli.verify.disabled, "no-verify", false, "do not verify cosign signatures")
+	fs.BoolVar(&cli.verify.disabled, "no-verify", false, "do not verify signatures")
 	fs.StringVar(&cli.verify.trustedRoot, "sigstore-root", "", "verify against this `trusted_root.json` instead of the Sigstore public-good instance")
 	signer := &cli.verify.signer
 	fs.Var(keyFiles{&signer.Keys}, "key", "verify key-signed cosign signatures with this public `key` file (repeatable)")
@@ -152,6 +162,7 @@ func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
 	fs.StringVar(&signer.CertificateIdentityRegexp, "certificate-identity-regexp", "", "trust keyless signatures only from signers matching this `regexp`")
 	fs.StringVar(&signer.CertificateOIDCIssuer, "certificate-oidc-issuer", "", "trust keyless signatures only from this OIDC `issuer`")
 	fs.StringVar(&signer.CertificateOIDCIssuerRegexp, "certificate-oidc-issuer-regexp", "", "trust keyless signatures only from OIDC issuers matching this `regexp`")
+	fs.StringVar(&cli.verify.notationDir, "notation-config", "", "verify Notation signatures with the trust policy and trust store in this `dir` (default notation's own, if it has a trust policy)")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -166,7 +177,7 @@ func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if set["no-verify"] && cli.verify.disabled &&
-		(cli.verify.trustedRoot != "" || len(signer.Keys) > 0 || signer.InsecureIgnoreTlog || signer.IdentitySet()) {
+		(cli.verify.trustedRoot != "" || len(signer.Keys) > 0 || signer.InsecureIgnoreTlog || signer.IdentitySet() || cli.verify.notationDir != "") {
 		return ui.Options{}, errors.New("--no-verify excludes the other verification flags")
 	}
 
@@ -311,8 +322,11 @@ func (s settings) override(cli settings, set map[string]bool) settings {
 		v.signer.CertificateOIDCIssuer, v.signer.CertificateOIDCIssuerRegexp = c.signer.CertificateOIDCIssuer, c.signer.CertificateOIDCIssuerRegexp
 		v.identityFrom = c.identityFrom
 	}
+	if set["notation-config"] {
+		v.notationDir, v.notationFrom = c.notationDir, c.notationFrom
+	}
 	for _, f := range []string{"sigstore-root", "key", "insecure-ignore-tlog", "certificate-identity",
-		"certificate-identity-regexp", "certificate-oidc-issuer", "certificate-oidc-issuer-regexp"} {
+		"certificate-identity-regexp", "certificate-oidc-issuer", "certificate-oidc-issuer-regexp", "notation-config"} {
 		if set[f] {
 			// Verification flags turn verification on.
 			v.disabled = false
@@ -329,11 +343,6 @@ func (s settings) override(cli settings, set map[string]bool) settings {
 
 // connect connects to the registry of s and returns the UI options for it.
 func connect(ctx context.Context, s settings) (ui.Options, error) {
-	verifier, err := newVerifier(s.verify)
-	if err != nil {
-		return ui.Options{}, err
-	}
-
 	host, repo, ref := config.ParseTarget(s.target)
 	plain := s.plainHTTP || (oci.IsLoopbackHost(host) && !s.https)
 	client, err := oci.New(host, oci.Options{
@@ -341,6 +350,10 @@ func connect(ctx context.Context, s settings) (ui.Options, error) {
 		Insecure:  s.insecure,
 		UserAgent: "beagle/" + version,
 	})
+	if err != nil {
+		return ui.Options{}, err
+	}
+	verifier, err := newVerifier(s.verify, client.Host())
 	if err != nil {
 		return ui.Options{}, err
 	}
@@ -367,17 +380,25 @@ func connect(ctx context.Context, s settings) (ui.Options, error) {
 	}, nil
 }
 
-// newVerifier sets up cosign signature verification: against the Sigstore
-// public-good instance by default or a trusted_root.json if given, plus
-// public keys for key-signed signatures, an expected signer for keyless ones
-// and policies for some repositories; or not at all.
-func newVerifier(s verifySettings) (*sigverify.Verifier, error) {
+// newVerifier sets up signature verification for registry: cosign against
+// the Sigstore public-good instance by default or a trusted_root.json if
+// given, plus public keys for key-signed signatures, an expected signer for
+// keyless ones and policies for some repositories; Notation with a trust
+// policy; or not at all.
+func newVerifier(s verifySettings, registry string) (*sigverify.Verifier, error) {
 	if s.disabled {
 		return nil, nil
 	}
 	opts, err := signerOptions(s.signer, s.keysFrom, s.identityFrom)
 	if err != nil {
 		return nil, err
+	}
+	n, err := loadNotation(s.notationDir, s.notationFrom, registry)
+	if err != nil {
+		return nil, err
+	}
+	if n != nil {
+		opts = append(opts, sigverify.WithNotation(n))
 	}
 	for i, p := range s.policies {
 		in := fmt.Sprintf("%spolicy %d: ", s.policiesFrom, i+1)
@@ -406,6 +427,27 @@ func newVerifier(s verifySettings) (*sigverify.Verifier, error) {
 		return v, nil
 	}
 	return sigverify.NewPublicGood(opts...), nil
+}
+
+// loadNotation reads the Notation trust policy in dir, or in notation's own
+// configuration if dir is empty. Without a trust policy there it returns nil:
+// Notation signatures then stay unverified.
+func loadNotation(dir, from, registry string) (*sigverify.Notation, error) {
+	if dir != "" {
+		n, err := sigverify.LoadNotation(dir, registry)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", from, err)
+		}
+		return n, nil
+	}
+	if dir = defaultNotationDir(); dir == "" {
+		return nil, nil
+	}
+	n, err := sigverify.LoadNotation(dir, registry)
+	if errors.Is(err, sigverify.ErrNoTrustPolicy) {
+		return nil, nil
+	}
+	return n, err
 }
 
 // signerOptions turns the keys and identity of a signer into verifier
@@ -458,6 +500,9 @@ func describeVerification(c *config.Context) string {
 		parts = append(parts, "1 repository policy")
 	default:
 		parts = append(parts, fmt.Sprintf("%d repository policies", n))
+	}
+	if c.NotationConfig != "" {
+		return strings.Join(parts, ", ") + "; Notation " + filepath.Base(c.NotationConfig)
 	}
 	return strings.Join(parts, ", ")
 }

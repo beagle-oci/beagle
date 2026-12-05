@@ -336,7 +336,7 @@ func TestSignaturesFromRegistry(t *testing.T) {
 		{Verified, ""}, // one of two legacy signatures is valid
 		{Unverified, "no cosign signature"},
 		{Unverified, "cannot fetch signature"},
-		{Unverified, "notation signatures are not verified yet"},
+		{Unverified, "no Notation trust policy"},
 	}
 	for i, w := range want {
 		if results[i].Status != w.status || !strings.Contains(results[i].Reason, w.reason) {

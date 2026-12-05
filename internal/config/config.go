@@ -51,6 +51,9 @@ type Context struct {
 	NoVerify     bool   `yaml:"no-verify"`
 	SigstoreRoot string `yaml:"sigstore-root"`
 	Signer       `yaml:",inline"`
+	// NotationConfig is a notation configuration directory with the trust
+	// policy and trust store for Notation signatures.
+	NotationConfig string `yaml:"notation-config"`
 	// Policies trust other signers for some repositories.
 	Policies []Policy `yaml:"policies"`
 }
@@ -185,10 +188,11 @@ func (ctx *Context) check(dir string) error {
 	if ctx.PlainHTTP && ctx.HTTPS {
 		return errors.New("plain-http and https exclude each other")
 	}
-	if ctx.NoVerify && (ctx.SigstoreRoot != "" || ctx.Signer.set() || len(ctx.Policies) > 0) {
+	if ctx.NoVerify && (ctx.SigstoreRoot != "" || ctx.Signer.set() || len(ctx.Policies) > 0 || ctx.NotationConfig != "") {
 		return errors.New("no-verify excludes the other verification settings")
 	}
 	ctx.SigstoreRoot = resolve(dir, ctx.SigstoreRoot)
+	ctx.NotationConfig = resolve(dir, ctx.NotationConfig)
 	if err := ctx.Signer.check(dir); err != nil {
 		return err
 	}

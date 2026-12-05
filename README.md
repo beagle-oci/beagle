@@ -16,7 +16,21 @@ signatures, SBOMs, attestations, scan results and VEX documents, whether
 they are stored as OCI 1.1 referrers, through the referrers tag fallback or as
 legacy cosign tags.
 
-![beagle demo: tags with signature status, the referrer tree of an image, an SBOM and a Trivy report, two releases compared, switching contexts](docs/demo.gif)
+```
+┌────────────────────────────── referrers(demo/app:v1.0.0)[11] ───────────────────────────────┐
+│ ARTIFACT                                       KIND         SOURCE      CREATED             │
+│ v1.0.0                                         index                                        │
+│ ├─ application/vnd.dev.sigstore.bundle.v0.3+…  signature    referrer    2026-11-27 14:02:31 │
+│ ├─ application/vnd.dev.sigstore.bundle.v0.3+…  attestation  referrer    2026-11-27 14:02:31 │
+│ ├─ application/spdx+json                       sbom         referrer    2026-11-27 14:02:31 │
+│ │  └─ application/vnd.dev.sigstore.bundle.v0…  signature    referrer    2026-11-27 14:02:31 │
+│ ├─ sha256-7b22f48e1be7….sig                    signature    cosign tag                      │
+│ ├─ linux/amd64                                 image        platform    2026-11-27 14:02:31 │
+│ │  └─ application/vnd.cncf.notary.signature    signature    referrer    2026-11-27 14:02:31 │
+│ └─ linux/arm64                                 image        platform    2026-11-27 14:02:31 │
+│    └─ application/sarif+json                   vuln-report  referrer    2026-11-27 14:02:31 │
+└─────────────────────────────────────────────────────────────────────────────────────────────┘
+```
 
 ## Features
 
@@ -49,17 +63,7 @@ legacy cosign tags.
 
 ## Install
 
-With [Homebrew](https://brew.sh) on macOS:
-
-```sh
-brew install beagle-oci/tap/beagle
-brew upgrade --cask beagle-oci/tap/beagle    # later, to update
-```
-
-Use the full name `beagle-oci/tap/beagle` with brew: plain `beagle` is an
-unrelated formula in Homebrew's core repository.
-
-With the install script on Linux and macOS (amd64 and arm64):
+On Linux and macOS (amd64 and arm64):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/beagle-oci/beagle/main/install.sh | sh
@@ -113,30 +117,6 @@ sha256sum --ignore-missing -c checksums.txt
 gh attestation verify beagle_linux_amd64.tar.gz --repo beagle-oci/beagle
 ```
 
-## Try it
-
-No registry of your own at hand? These public images are signed keyless with
-Sigstore, and Chainguard's also carry SBOM and SLSA provenance attestations,
-for the index and for each platform image. The flags tell beagle whom to
-trust, like they do for `cosign verify`:
-
-```sh
-# Chainguard's static base image, signed by its GitHub release workflow
-beagle --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity https://github.com/chainguard-images/images/.github/workflows/release.yaml@refs/heads/main \
-  cgr.dev/chainguard/static
-
-# Kubernetes release images, signed by the Kubernetes release team
-beagle --certificate-oidc-issuer https://accounts.google.com \
-  --certificate-identity krel-trust@k8s-releng-prod.iam.gserviceaccount.com \
-  registry.k8s.io/kube-apiserver
-```
-
-In the tag list, `o` sorts by version with the highest first, `/` filters,
-`enter` opens a manifest with its signature check, `r` shows everything
-attached to a tag and `v` opens an SBOM or attestation from there. `esc` goes
-back and `?` lists all keys.
-
 ## Usage
 
 ```sh
@@ -156,12 +136,13 @@ beagle --context prod library/nginx       # a repository in the registry of a co
 | `--https`      | Force HTTPS, even for `localhost`                     |
 | `--insecure`   | Skip TLS certificate verification                     |
 | `--no-harbor`  | Do not use the Harbor API, even on Harbor             |
-| `--no-verify`  | Do not verify cosign signatures                       |
+| `--no-verify`  | Do not verify signatures                              |
 | `--sigstore-root <file>` | Verify against this `trusted_root.json` instead of the Sigstore public-good instance |
 | `--key <file>` | Verify key-signed signatures with this public key (repeatable), like `cosign verify --key` |
 | `--insecure-ignore-tlog` | Accept key-signed signatures that are not in a transparency log |
 | `--certificate-identity <id>` / `--certificate-identity-regexp <re>` | Trust keyless signatures only from this signer (email or URI) |
 | `--certificate-oidc-issuer <url>` / `--certificate-oidc-issuer-regexp <re>` | ... and only from this OIDC issuer |
+| `--notation-config <dir>` | Verify Notation signatures with the trust policy and trust store in this directory (default: notation's own, if it has a trust policy) |
 | `--config <file>` | Read contexts, aliases and skin from this file (default `~/.config/beagle/config.yaml`) |
 | `--context <name>` | Use this context of the config file             |
 | `--version`    | Print the version                                     |
@@ -187,6 +168,7 @@ contexts:
     policies:                     # other signers for some repositories
       - repositories: ["library/*", "team-a/**"]
         keys: [~/keys/team-a.pub]
+    notation-config: notation-prod     # Notation trust policy and trust store
   - name: ghcr
     registry: ghcr.io/my-org/my-app
   - name: local
@@ -202,15 +184,16 @@ skin:
 
 The settings of a context are named like the flags: `plain-http`, `https`,
 `insecure`, `no-harbor`, `no-verify`, `sigstore-root`, `keys` (a list, like
-repeated `--key`), `insecure-ignore-tlog` and the four `certificate-...`
-settings. Flags on the command line override the context. A registry given
+repeated `--key`), `insecure-ignore-tlog`, the four `certificate-...`
+settings and `notation-config`. Flags on the command line override the context. A registry given
 as argument takes the settings of the first context for that registry, so
 `beagle harbor.example.com/library/nginx` also uses `prod` above.
 
 `policies` trust other signers for the repositories they match (`*` within a
 path segment, `**` across segments): a matching policy's keys and identity
 replace those of the context; the first match wins. The trusted root stays
-that of the context.
+that of the context. Policies are for cosign; Notation's trust policy has
+registry scopes of its own.
 
 In beagle, `:ctx` lists the contexts and `enter` (or `:ctx <name>`) switches:
 beagle connects with that context's own settings and starts over in its
@@ -234,18 +217,6 @@ numbers (`0`-`255`) or `#rrggbb`.
 Times are shown in local time, to the second (`2026-11-27 14:02:31`). Press
 `t` or use `:time age` to show ages (`5m`, `3d`) instead.
 
-The tag list hides `sha256-*` tags at first: cosign signature, attestation
-and SBOM tags and the referrers tag fallback. What they hold shows in the
-`SIGNED` and `ATTACHED` columns and under `r`; `a` lists them too, with an
-arrow to the image they belong to (`s` opens it). Old tags in Docker's
-deprecated schema 1 format show as `schema1`; beagle does not read them.
-
-`o` sorts the tags by version (highest first, other tags by name after
-them), by time (newest first) or by name. Details load only for the tags in
-view, so sorting by time covers the tags loaded so far, except on Harbor and
-Docker Hub, which report push times for all tags. Sorting by version needs no
-details and suits large repositories best.
-
 ### Signature verification
 
 beagle verifies cosign signatures the way `cosign verify` does for keyless
@@ -257,9 +228,9 @@ referrers, or the tag fallback) and the older `sha256-<hex>.sig` tags.
 | `SIGNED` | Meaning |
 | -------- | ------- |
 | `✓ cosign` | At least one signature is valid (and from the expected signer, if you set one) |
-| `! cosign` | A signature is valid, but not from the expected signer |
+| `! cosign` | A signature is valid, but not from the expected signer (Notation: not trusted by the trust policy) |
 | `✗ cosign` | Signatures are attached, but none is valid |
-| `? notation` | Attached, but cannot be verified: Notation (not supported yet), signed with a key not given with `--key`, or the trusted root or registry was unavailable |
+| `? notation` | Attached, but cannot be verified: no Notation trust policy for the repository, signed with a key not given with `--key`, or the trusted root or registry was unavailable |
 | `… cosign` | Being verified |
 | `• cosign` | Attached, not verified (`--no-verify`, or on Docker Hub until you open the manifest) |
 
@@ -295,6 +266,25 @@ Sigstore instance or offline use pass its `trusted_root.json` with
 because fetching signature manifests counts against the pull rate limit;
 opening a manifest verifies its signatures.
 
+#### Notation
+
+beagle verifies Notation signatures (JWS and COSE envelopes) the way
+`notation verify` does, with notation's configuration: the trust policy
+(`trustpolicy.oci.json` or `trustpolicy.json`) and the X.509 trust stores
+under `truststore/x509/` (`ca`, `signingAuthority`, `tsa`). It reads
+notation's own directory (`~/Library/Application Support/notation` on macOS,
+`~/.config/notation` on Linux) if it holds a trust policy, so what you set up
+with `notation cert add` and `notation policy import` applies in beagle too;
+`--notation-config <dir>` or a context's `notation-config` names another one.
+
+The trust policy decides per registry scope, e.g.
+`registry.example.com/my-org/my-app`, matched against the registry as you
+name it in beagle. A valid signature whose certificate chain or identity the
+policy does not trust gets a `!`, also at the `audit` level; `skip`, a
+repository without a policy and signatures that need a verification plugin
+stay `?`. Certificates are checked for revocation (OCSP and CRL, cached like
+notation does).
+
 ### Content viewer
 
 Press `v` on an SBOM, attestation, vulnerability report or VEX document (in
@@ -312,19 +302,14 @@ vulnerability ID or material of the selected row, and `y` shows the raw JSON.
 A CycloneDX SBOM that also lists vulnerabilities, as `trivy image --format
 cyclonedx` writes it, has two tables: `tab` switches between the packages and
 the findings (or VEX statements, if the vulnerabilities carry an analysis).
-The hint next to `tab` names what comes next.
 All VEX formats use the OpenVEX statuses (`affected`, `not_affected`, `fixed`,
 `under_investigation`), so one filter finds a status in each of them.
 
 beagle unwraps what usually sits around these documents: Sigstore bundles and
 DSSE envelopes (`cosign attest`, legacy `.att` tags) and in-toto statements.
-A manifest can hold several documents, one per layer: a legacy `.att` tag
-often carries provenance and an SBOM side by side, and BuildKit keeps its
-attestations (`docker buildx build --sbom --provenance`) in an attestation
-manifest inside the image index. `v` on such a manifest shows the first
-document, and `tab` goes on to the next. `enter` shows the manifest itself
-instead: its layers, with each layer's predicate type in the TITLE column;
-`v` on a layer starts with that one. beagle recognizes documents by their content, not by media or
+BuildKit keeps its attestations (`docker buildx build --sbom --provenance`) in
+an attestation manifest inside the image index: open it and press `v` on a
+layer. beagle recognizes documents by their content, not by media or
 predicate types, so CSAF, which has neither, is found in any artifact or
 custom attestation. Other in-toto predicates are shown as a list of keys and
 values. beagle reads documents up to 64 MiB.
@@ -370,8 +355,8 @@ users, so the header may show "version hidden".
 | `d`              | Compare the marked tag with the selected one        |
 | `s`              | Go to the subject of a referrer                     |
 | `c`              | Copy the reference to the clipboard (OSC 52)        |
-| `a`              | Show/hide `sha256-*` tags (hidden at first)         |
-| `o`              | Sort tags: registry order / version / newest / name |
+| `a`              | Show/hide `sha256-*` tags in the tag list           |
+| `o`              | Sort tags: registry order / newest first / name     |
 | `t`              | Show times as timestamps / age                      |
 | `←` `→` / `h` `l` | Scroll columns sideways when they do not fit       |
 | `/`              | Filter the current list                             |
@@ -414,7 +399,9 @@ screen: use `:repo demo/app` (or `demo/chart`, `demo/docs`) to get going.
 The demo signatures come from a virtual Sigstore instance; `make seed` writes
 its trust root to `bin/demo-trusted-root.json`. `v0.9.0` carries a signature
 from another instance and shows up as invalid. `demo/chart:0.2.0` is signed
-with a key; `make seed` writes its public key to `bin/demo-cosign.pub`.
+with a key; `make seed` writes its public key to `bin/demo-cosign.pub`. The
+amd64 image of `v1.0.0` also has a Notation signature from a demo CA, whose
+trust store and trust policy go to `bin/demo-notation`.
 
 `make seed` also writes `bin/demo-config.yaml` with contexts for the demo,
 which `make run-demo` uses. Its context `demo` expects
@@ -447,8 +434,8 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
 
 ## Roadmap
 
-1. Signature verification: cosign (keyless, `--key`, expected signer, policies
-   per repository) is done; next is Notation (trust policy and store)
+1. Signature verification: done for cosign (keyless, `--key`, expected
+   signer, policies per repository) and Notation (trust policy and store)
 2. SBOM, attestation and vulnerability report viewer (`v`): done for SPDX,
    CycloneDX (SBOM, vulnerabilities and VEX), SLSA provenance, SARIF, Trivy
    JSON, OpenVEX and CSAF; next is applying VEX statements to the findings of
@@ -464,12 +451,6 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
 8. Layer file browser
 9. Script mode without the TUI, e.g. `beagle ls <repo> -o json`
 10. Delete / copy / tag operations behind an explicit read-write mode
-
-## Contributing
-
-Bug reports, ideas and pull requests are welcome. See
-[CONTRIBUTING.md](CONTRIBUTING.md) for how to get started; questions and ideas
-are best placed in [Discussions](https://github.com/beagle-oci/beagle/discussions).
 
 ## License
 

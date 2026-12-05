@@ -11,6 +11,10 @@
 // docs:latest is validly signed by someone other than release@beagle.example,
 // which make run-demo expects: it shows up as untrusted.
 //
+// The amd64 image of v1.0.0 also carries a Notation signature from a demo
+// certificate authority. Its trust store and a trust policy for the app
+// repository go to bin/demo-notation (--notation-config).
+//
 // The SBOMs, provenance, scan reports and VEX documents (documents.go) are
 // shaped like the output of syft, BuildKit, GitHub Actions, Trivy and vexctl,
 // for the content viewer. v1.1.0-rc.1 carries them the way docker buildx
@@ -27,6 +31,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -52,6 +57,7 @@ func main() {
 	prefix := flag.String("prefix", "demo", "repository namespace")
 	trustedRoot := flag.String("trusted-root", "bin/demo-trusted-root.json", "where to write the trusted root of the demo signatures")
 	publicKey := flag.String("public-key", "bin/demo-cosign.pub", "where to write the public key of the demo key signature")
+	notationDir := flag.String("notation-config", "bin/demo-notation", "where to write the Notation trust policy and trust store of the demo")
 	configPath := flag.String("config", "bin/demo-config.yaml", "where to write a beagle config with contexts for the demo")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: seed [flags] <registry>")
@@ -70,7 +76,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	s := &seeder{host: flag.Arg(0), plainHTTP: *plainHTTP, prefix: *prefix, sigstore: sigstore, key: key}
+	notation, err := sigtest.NewNotation("beagle-demo", notationSigner)
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := &seeder{host: flag.Arg(0), plainHTTP: *plainHTTP, prefix: *prefix, sigstore: sigstore, key: key, notation: notation}
 	if err := s.run(context.Background()); err != nil {
 		log.Fatal(err)
 	}
@@ -80,11 +90,14 @@ func main() {
 	if err := writeFile(*publicKey, key.PublicPEM); err != nil {
 		log.Fatal(err)
 	}
-	if err := writeDemoConfig(*configPath, s, *trustedRoot, *publicKey); err != nil {
+	if err := s.writeNotationConfig(*notationDir); err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("wrote the demo trusted root to %s, the demo key to %s and contexts to %s, try: make run-demo",
-		*trustedRoot, *publicKey, *configPath)
+	if err := writeDemoConfig(*configPath, s, *trustedRoot, *publicKey, *notationDir); err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("wrote the demo trusted root to %s, the demo key to %s, the Notation trust policy to %s and contexts to %s, try: make run-demo",
+		*trustedRoot, *publicKey, *notationDir, *configPath)
 }
 
 // Identities of the demo signatures and builds.
@@ -102,6 +115,10 @@ const (
 	mediaTypeSimpleSigning = "application/vnd.dev.cosign.simplesigning.v1+json"
 )
 
+// notationSigner is the subject of the demo Notation signing certificate.
+// Notation wants C, ST and O in trusted identities.
+var notationSigner = pkix.Name{CommonName: "release", Organization: []string{"beagle.example"}, Province: []string{"WA"}, Country: []string{"US"}}
+
 type seeder struct {
 	host      string
 	plainHTTP bool
@@ -109,6 +126,24 @@ type seeder struct {
 	client    *auth.Client
 	sigstore  *sigtest.Sigstore
 	key       *sigtest.KeyPair
+	notation  *sigtest.Notation
+}
+
+// writeNotationConfig writes a notation configuration that trusts the demo
+// CA's release certificate for the app repository, like notation cert add
+// and notation policy import.
+func (s *seeder) writeNotationConfig(dir string) error {
+	// Leftovers of an earlier seed would name an old CA.
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	return sigtest.WriteNotationConfig(dir, []sigtest.TrustPolicy{{
+		Name:              "demo-app",
+		RegistryScopes:    []string{s.host + "/" + s.prefix + "/app"},
+		Level:             "strict",
+		Stores:            []string{"ca:" + s.notation.Name},
+		TrustedIdentities: []string{"x509.subject: C=US, ST=WA, O=beagle.example, CN=release"},
+	}}, s.notation)
 }
 
 func writeTrustedRoot(s *sigtest.Sigstore, path string) error {
@@ -265,8 +300,14 @@ func (s *seeder) run(ctx context.Context) error {
 	if _, err := attach(ctx, app, index, "application/vnd.openvex+json", nil, "application/vnd.openvex+json", openvexDocument()); err != nil {
 		return err
 	}
+	// notation sign: a JWS envelope, with the certificate thumbprints
+	// notation puts on the signature manifest.
+	notationSig, err := s.notation.Sign(amd64)
+	if err != nil {
+		return err
+	}
 	if _, err := attach(ctx, app, amd64, "application/vnd.cncf.notary.signature",
-		map[string]string{"io.cncf.notary.x509chain.thumbprint#S256": `["b7e1a5..."]`}, "application/jose+json", `{"payload":"eyJ0YXJnZXRBcnRpZmFjdCI6e319"}`); err != nil {
+		map[string]string{"io.cncf.notary.x509chain.thumbprint#S256": s.notation.Thumbprints()}, "application/jose+json", string(notationSig)); err != nil {
 		return err
 	}
 	if _, err := attach(ctx, app, arm64, "application/sarif+json", nil, "application/sarif+json", sarifReport()); err != nil {

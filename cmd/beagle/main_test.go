@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -30,6 +31,11 @@ func isolateConfig(t *testing.T) {
 	t.Helper()
 	t.Setenv(config.EnvVar, "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	// notation's configuration is not under XDG_CONFIG_HOME on macOS.
+	notationDir := t.TempDir()
+	old := defaultNotationDir
+	defaultNotationDir = func() string { return notationDir }
+	t.Cleanup(func() { defaultNotationDir = old })
 }
 
 func runSetup(t *testing.T, args ...string) (ui.Options, string, string, error) {
@@ -252,6 +258,68 @@ func TestSetupVerification(t *testing.T) {
 	}
 }
 
+func TestSetupNotation(t *testing.T) {
+	isolate(t)
+	r := ocitest.New()
+	ocitest.Seed(r)
+	host := r.Start(t)
+
+	ca, err := sigtest.NewNotation("demo", pkix.Name{CommonName: "release", Organization: []string{"beagle.example"}, Province: []string{"WA"}, Country: []string{"US"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	policy := []sigtest.TrustPolicy{{Name: "demo", RegistryScopes: []string{host + "/demo/app"}, Level: "strict", Stores: []string{"ca:demo"}}}
+	if err := sigtest.WriteNotationConfig(dir, policy, ca); err != nil {
+		t.Fatal(err)
+	}
+	opts, _, _, err := runSetup(t, "--notation-config", dir, host)
+	if err != nil || opts.Verifier.Source() != "Sigstore public good; Notation trust policy demo" {
+		t.Fatalf("--notation-config: err=%v", err)
+	}
+	if _, _, _, err := runSetup(t, "--notation-config", t.TempDir(), host); err == nil || !strings.Contains(err.Error(), "--notation-config: no Notation trust policy") {
+		t.Fatalf("no trust policy: %v", err)
+	}
+	if _, _, _, err := runSetup(t, "--no-verify", "--notation-config", dir, host); err == nil {
+		t.Fatal("--no-verify with --notation-config should fail")
+	}
+
+	// A context names it relative to the config file; the flag wins.
+	cfgDir := t.TempDir()
+	if err := sigtest.WriteNotationConfig(filepath.Join(cfgDir, "notation"), policy, ca); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(cfgDir, "config.yaml")
+	if err := os.WriteFile(path, []byte("contexts: [{name: n, registry: "+host+", notation-config: notation}]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts, _, _, err = runSetup(t, "--config", path, "--context", "n")
+	if err != nil || !strings.HasSuffix(opts.Verifier.Source(), "; Notation trust policy demo") || opts.Contexts[0].Signatures != "Sigstore public good; Notation notation" {
+		t.Fatalf("context: err=%v %+v", err, opts.Contexts)
+	}
+	if _, _, _, err := runSetup(t, "--config", path, "--context", "n", "--notation-config", t.TempDir()); err == nil {
+		t.Fatal("--notation-config overrides the context")
+	}
+
+	// notation's own configuration, if it has a trust policy.
+	if err := sigtest.WriteNotationConfig(defaultNotationDir(), policy, ca); err != nil {
+		t.Fatal(err)
+	}
+	opts, _, _, err = runSetup(t, host)
+	if err != nil || opts.Verifier.Source() != "Sigstore public good; Notation trust policy demo" {
+		t.Fatalf("default notation config: err=%v", err)
+	}
+	if opts, _, _, err = runSetup(t, "--no-verify", host); err != nil || opts.Verifier != nil {
+		t.Fatalf("--no-verify: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(defaultNotationDir(), "trustpolicy.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := runSetup(t, host); err == nil || !strings.Contains(err.Error(), defaultNotationDir()) {
+		t.Fatalf("a broken trust policy should fail: %v", err)
+	}
+}
+
 // writeConfig writes a config file and the trusted root and key it names.
 func writeConfig(t *testing.T, content string) string {
 	t.Helper()
@@ -448,7 +516,8 @@ func TestDescribeVerification(t *testing.T) {
 			Signer:   config.Signer{CertificateIdentityRegexp: "^https://github.com/"},
 			Policies: []config.Policy{{}, {}},
 		},
-		"root.json, key a.pub, signer x": {SigstoreRoot: "/etc/root.json", Signer: config.Signer{Keys: []string{"/k/a.pub"}, CertificateIdentity: "x"}},
+		"root.json, key a.pub, signer x":          {SigstoreRoot: "/etc/root.json", Signer: config.Signer{Keys: []string{"/k/a.pub"}, CertificateIdentity: "x"}},
+		"Sigstore public good; Notation notation": {NotationConfig: "/home/me/.config/notation"},
 	} {
 		if got := describeVerification(&c); got != want {
 			t.Errorf("got %q, want %q", got, want)
