@@ -125,6 +125,11 @@ install.sh           curl | sh installer for GitHub release binaries
   themselves to the canonical region.
 - Docker Hub: manifest GETs count against the pull rate limit, so the tag list
   only issues HEAD requests there (`detailed` in `tagsView.setTags`).
+  `config.ParseTarget` folds its other names (`index.docker.io`,
+  `registry-1.docker.io`, `registry.hub.docker.com`, `hub.docker.com`) into
+  `docker.io` and reads website URLs (`hubWebPath`: `_/nginx`,
+  `r/ns/name`, `layers/...`), so everything after it sees `docker.io`;
+  `oci.New` maps that to `registry-1.docker.io`.
 - Credentials come from the Docker config / credential helpers
   (`credentials.NewStoreFromDocker`). Never log or display credentials.
 - Harbor: `cmd/beagle` calls `harbor.Detect` (GET /api/v2.0/systeminfo). If it
