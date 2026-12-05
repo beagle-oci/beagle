@@ -145,6 +145,7 @@ beagle --context <name> [<repository>[:<tag>|@<digest>]]
 beagle                                    # the current-context of the config file
 
 beagle ghcr.io/oras-project/oras          # start in the tag list of a repository
+beagle docker.io/library/nginx            # Docker Hub (a hub.docker.com URL works too)
 beagle harbor.example.com                 # Harbor: start in the project list
 beagle localhost:5050/demo/app:v1.0.0     # open a manifest directly
 beagle --context prod library/nginx       # a repository in the registry of a context
@@ -379,6 +380,22 @@ lead to their repositories with artifact and pull counts. Anonymous users see
 public projects; run `docker login <harbor>` (user, robot account or OIDC CLI
 secret) to see private ones. Harbor only reveals its version to logged-in
 users, so the header may show "version hidden".
+
+### Docker Hub
+
+Name Docker Hub's registry `docker.io`, like `docker pull` does:
+`beagle docker.io/library/nginx`, or `docker.io/nginx` for short. Its other
+names (`index.docker.io`, `registry-1.docker.io`) work as well, and so do
+URLs of the website you copy from the browser: `hub.docker.com/_/nginx`,
+`hub.docker.com/r/bitnami/redis/tags` or the page of one platform image
+under `hub.docker.com/layers/...`.
+
+Docker Hub has no catalog: start with a repository, or use `:repo` from the
+hint screen. Public repositories work anonymously; after `docker login`
+beagle uses your account, which raises the pull rate limit and shows your
+private repositories. The tag list shows `PUSHED` and `PULLED` from Docker
+Hub's API and sends only HEAD requests, which do not count against the rate
+limit, so signatures are verified when you open a manifest.
 
 ### Keys
 

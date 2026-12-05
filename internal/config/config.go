@@ -265,28 +265,71 @@ func (c *Config) Context(name string) (*Context, bool) {
 func (c *Config) ForRegistry(host string) (*Context, bool) {
 	host = canonicalHost(host)
 	for i := range c.Contexts {
-		if h, _, _ := ParseTarget(c.Contexts[i].Registry); canonicalHost(h) == host {
+		if h, _, _ := ParseTarget(c.Contexts[i].Registry); strings.EqualFold(h, host) {
 			return &c.Contexts[i], true
 		}
 	}
 	return nil, false
 }
 
+// dockerHub is the name beagle uses for Docker Hub's registry, like docker
+// pull does.
+const dockerHub = "docker.io"
+
+// dockerHubAliases are other names people use for Docker Hub's registry: its
+// API endpoints and the website, whose repository URLs ParseTarget reads.
+var dockerHubAliases = map[string]bool{
+	"index.docker.io":         true,
+	"registry-1.docker.io":    true,
+	"registry.hub.docker.com": true,
+	"hub.docker.com":          true,
+}
+
 // canonicalHost folds the names of Docker Hub's registry into docker.io.
 func canonicalHost(host string) string {
-	host = strings.ToLower(host)
-	switch host {
-	case "index.docker.io", "registry-1.docker.io":
-		return "docker.io"
+	if dockerHubAliases[strings.ToLower(host)] {
+		return dockerHub
 	}
 	return host
 }
 
+// hubWebPath turns the path of a Docker Hub website URL into a repository
+// reference: _/nginx (official images), r/bitnami/redis, both with /tags
+// and a query, and layers/library/nginx/1.27/images/sha256-<hex> (one
+// platform image). A user or organization page (u/bitnami, orgs/bitnami)
+// names no repository. Other paths stay as they are.
+func hubWebPath(path string) string {
+	path, _, _ = strings.Cut(path, "?")
+	path, _, _ = strings.Cut(path, "#")
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	switch {
+	case parts[0] == "_" && len(parts) >= 2:
+		return "library/" + parts[1]
+	case parts[0] == "r" && len(parts) >= 3:
+		return parts[1] + "/" + parts[2]
+	case parts[0] == "u" || parts[0] == "orgs":
+		return ""
+	case parts[0] == "layers" && len(parts) >= 4:
+		ref := ":" + parts[3]
+		if len(parts) >= 6 && parts[4] == "images" && strings.HasPrefix(parts[5], "sha256-") {
+			ref = "@sha256:" + strings.TrimPrefix(parts[5], "sha256-")
+		}
+		return parts[1] + "/" + parts[2] + ref
+	}
+	return path
+}
+
 // ParseTarget splits "host/repo:tag" or "host/repo@digest" into its parts.
-// The repository and reference are optional.
+// The repository and reference are optional. Docker Hub goes by docker.io
+// under any of its names, and a URL of its website (hub.docker.com/_/nginx)
+// names the repository it shows.
 func ParseTarget(s string) (host, repo, ref string) {
 	s = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(s), "https://"), "http://")
 	host, rest, _ := strings.Cut(strings.TrimSuffix(s, "/"), "/")
+	if strings.EqualFold(host, "hub.docker.com") {
+		rest = hubWebPath(rest)
+	}
+	host = canonicalHost(host)
 	if rest == "" {
 		return host, "", ""
 	}
