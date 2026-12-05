@@ -28,6 +28,8 @@ commit messages, PR descriptions and UI text.
   Example: `Add referrer tree for index platforms`.
 - Keep commits focused; run `make lint test` before committing.
 - Do not commit binaries (`bin/`) or local settings (`.claude/settings.local.json`).
+- `CONTRIBUTING.md` repeats the main rules for outside contributors (read-only,
+  many registries, no credentials, tests, English). Update it when they change.
 
 ## Commands
 
@@ -42,6 +44,7 @@ make registry-noreferrers  # olareg on :5051 without referrers API (tag fallback
 make seed                  # push demo content to localhost:5050 (REGISTRY=... to override)
 make run                   # build and run against localhost:5050
 make run-demo              # open demo/app with the demo contexts (bin/demo-config.yaml, try :ctx)
+make demo-gif              # record docs/demo.gif with vhs (hack/demo-gif.sh, own registry on :5055)
 ```
 
 olareg has no catalog API (`/v2/_catalog` answers 404), so beagle starts on
@@ -56,6 +59,9 @@ listens there and answers with `403 Forbidden`.
 .github/workflows/   ci (vet, fmt, test, coverage badge), release (GoReleaser, signing,
                      provenance on v* tags), scorecard (OpenSSF Scorecard)
 .github/dependabot.yml  weekly updates for pinned actions and Go modules
+.github/ISSUE_TEMPLATE/ bug and feature forms; blank issues off, questions go to Discussions
+.github/pull_request_template.md
+CONTRIBUTING.md      contributor guide; keep it in sync with the rules in this file
 cmd/beagle/          CLI entry point: flags + config contexts → settings, connect (ping, Harbor, verifier), start TUI
 internal/config/     config file (YAML): contexts, signature policies, aliases, skin; target and pattern parsing
 internal/meta/       vendor tag metadata types + Provider interface (push/pull, scans)
@@ -75,8 +81,9 @@ internal/content/    parses SBOMs, provenance, scan reports and VEX into tables,
   cdxvulns.go        CycloneDX vulnerabilities: findings, or VEX statements when analyzed
   testdata/          real-world shaped samples of every format
 internal/compare/    compares two manifests into a content.Document (overview, platforms, layers, config)
-internal/sigverify/  cosign signature verification with sigstore-go (bundles, legacy .sig tags)
-  sigtest/           virtual Sigstore instance that signs test and demo content
+internal/sigverify/  cosign signature verification with sigstore-go (bundles, legacy .sig tags),
+                     Notation with notation-go (notation.go: trust policy and trust store)
+  sigtest/           virtual Sigstore instance and Notation CA that sign test and demo content
 internal/ui/         Bubble Tea UI
   app.go             root model: view stack, command/filter prompt, header, status
   view.go            view interface, shared messages, formatting helpers
@@ -87,6 +94,9 @@ internal/ui/         Bubble Tea UI
   compare.go         compare view (space + d, :diff): loads both sides, renders via documentView
   layout.go help.go styles.go keys.go
 hack/seed/           dev tool that pushes demo content to a registry
+hack/demo-gif.sh     records docs/demo.gif from docs/demo.tape (vhs) against a fresh seeded registry
+docs/                demo.tape and demo.gif for the README; screenshot.png (a still of the
+                     referrer tree from the GIF) for directory listings such as Terminal Trove
 install.sh           curl | sh installer for GitHub release binaries
 .goreleaser.yaml     release build configuration
 ```
@@ -107,8 +117,12 @@ install.sh           curl | sh installer for GitHub release binaries
   oras-go directly. `oci.Client` caches `remote.Repository` instances so
   oras-go remembers whether the registry supports the referrers API.
 - Referrers: oras-go falls back to the tag schema only on HTTP 404;
-  `Client.Referrers` also falls back on 400/405/501. Cosign legacy tags are
-  found by matching tag names (`CosignTagsFor`), not via the referrers API.
+  `Client.Referrers` also falls back on 400/405/501. Cosign legacy tags
+  (`.sig`, `.att`, `.sbom`) are resolved by name with HEAD requests
+  (`Client.CosignTags`), like cosign does. Never use the tag list for them:
+  registry.k8s.io serves it from a regional mirror that lacks most signature
+  tags and still lists some that are gone, but routes requests for the tags
+  themselves to the canonical region.
 - Docker Hub: manifest GETs count against the pull rate limit, so the tag list
   only issues HEAD requests there (`detailed` in `tagsView.setTags`).
 - Credentials come from the Docker config / credential helpers
@@ -128,6 +142,11 @@ install.sh           curl | sh installer for GitHub release binaries
 - Tag details load lazily: `tagsView.loadVisible` only resolves rows in and
   around the visible window; the app calls it after every update (`lazyLoader`).
   Keep per-tag work cheap (manifest, one referrers call, at most config fetch).
+- `sha256-*` tags (cosign legacy, referrers fallback) are hidden by default
+  (`showAttached`, toggled with `a`); registries such as cgr.dev keep
+  thousands of them. Docker schema 1 manifests are not read: the client asks
+  for them only after a 404 (`oci.Client.schema1`) to name them
+  (`oci.Schema1Error`, `KindSchema1`) instead of reporting "not found".
 - Cells can be styled individually (`list.cell`), e.g. green SIGNED, red VULNS.
 - `table.layout` decides the visible columns: if all fit, flex columns share
   the free space; otherwise column 0 stays put and the rest scroll sideways
@@ -200,9 +219,14 @@ install.sh           curl | sh installer for GitHub release binaries
   OpenVEX status vocabulary (CSAF `known_affected` → `affected`, ...) and
   columns, so filters work across them. A `Document` has a main `Table` and
   optionally `More` (a CycloneDX SBOM with vulnerabilities). `documentView`
-  (`v` in the referrer tree and the manifest view) reads the selected layer,
-  or the first layer that parses, capped at `maxDocumentSize`, and switches
-  tables with tab. Content is untrusted: never execute or follow anything in
+  (`v` in the referrer tree and the manifest view) reads every layer of the
+  manifest that parses (capped at `maxDocumentSize`) and starts with the
+  selected layer or the first document. tab steps through all tables of all
+  documents (a cosign `.att` with provenance and SBOM, a CycloneDX SBOM with
+  vulnerabilities). Keep it that way: `enter` shows structure (manifest,
+  layers), `v` shows content, without a list in between. The manifest view
+  labels attestation layers with their predicate type annotation
+  (`layerTitle`). Content is untrusted: never execute or follow anything in
   it, and keep the parsers tolerant of missing fields.
 - Comparing: `compare.Compare(old, new Side)` is pure (no I/O) and returns a
   `content.Document` whose tables have a `DIFF` column (`same`, `changed`,
@@ -252,7 +276,8 @@ install.sh           curl | sh installer for GitHub release binaries
   C, ST and O in the subject), `Sign(desc)` makes a JWS envelope and
   `WriteNotationConfig(dir, policies, cas...)` a trust policy and trust
   store for `sigverify.LoadNotation`. cmd tests point `defaultNotationDir`
-  at a temp dir (`isolateConfig`), since macOS ignores `XDG_CONFIG_HOME`. `internal/ui/verify_test.go` pushes signed
+  at a temp dir (`isolateConfig`), since macOS ignores `XDG_CONFIG_HOME`.
+  `internal/ui/verify_test.go` pushes signed
   images to `ocitest` (`signedRegistry`), `document_test.go` SBOMs, reports,
   VEX, a signed provenance and a BuildKit attestation manifest
   (`contentRegistry`). `internal/content` tests parse the files in `testdata`.
@@ -277,6 +302,14 @@ install.sh           curl | sh installer for GitHub release binaries
 - `install.sh` must stay POSIX `sh` (no bashisms), verify checksums and keep all
   logic inside `main` so a partially downloaded script does nothing.
   Check it with `shellcheck -s sh install.sh`.
+- GoReleaser also publishes a Homebrew cask (`homebrew_casks`) to
+  `beagle-oci/homebrew-tap` with the `HOMEBREW_TAP_GITHUB_TOKEN` secret (a
+  fine-grained token with contents write on the tap). Without that secret the
+  release fails after the GitHub release was created. The cask removes the
+  macOS quarantine attribute because the binaries are not notarized.
+- Re-record `docs/demo.gif` (`make demo-gif`, needs vhs) when the screens in
+  it change visibly. `docs/demo.tape` navigates by keys and filters, so new
+  demo content in `hack/seed` can shift what it shows; check the GIF.
 - Test the release config locally: `goreleaser check` and
   `goreleaser release --snapshot --clean` (output in `dist/`).
 - The `ci` workflow runs vet, gofmt and tests on pushes to `main` and on PRs.
