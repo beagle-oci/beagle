@@ -81,8 +81,9 @@ internal/content/    parses SBOMs, provenance, scan reports and VEX into tables,
   cdxvulns.go        CycloneDX vulnerabilities: findings, or VEX statements when analyzed
   testdata/          real-world shaped samples of every format
 internal/compare/    compares two manifests into a content.Document (overview, platforms, layers, config)
-internal/sigverify/  cosign signature verification with sigstore-go (bundles, legacy .sig tags)
-  sigtest/           virtual Sigstore instance that signs test and demo content
+internal/sigverify/  cosign signature verification with sigstore-go (bundles, legacy .sig tags),
+                     Notation with notation-go (notation.go: trust policy and trust store)
+  sigtest/           virtual Sigstore instance and Notation CA that sign test and demo content
 internal/ui/         Bubble Tea UI
   app.go             root model: view stack, command/filter prompt, header, status
   view.go            view interface, shared messages, formatting helpers
@@ -179,7 +180,17 @@ install.sh           curl | sh installer for GitHub release binaries
   the signer after the signature, so a valid signature by someone else is
   `Untrusted` (`!`) rather than `Invalid`. `Result.Valid()` covers both.
   The policy applies to keyless signatures only.
-- Notation signatures are reported as unverified until they are supported.
+- Notation signatures verify with notation-go (`sigverify/notation.go`):
+  `LoadNotation(dir, registry)` reads the trust policy and trust store of a
+  notation config dir (`--notation-config`, a context's `notation-config`,
+  or `DefaultNotationDir()` if it holds a trust policy), `WithNotation` adds
+  it. Policies match `registry/repo@digest` with the registry as the user
+  named it (`client.Host()`). No plugin manager: plugin signatures stay
+  unverified. An authenticity failure is `Untrusted` (also at `audit`),
+  integrity or other enforced failures `Invalid`, `skip` and no applicable
+  policy `Unverified`. Signer and Issuer are the leaf's subject and issuer
+  DN. The signed descriptor comes from the referrer's subject, or the
+  registry if it has none. Repository policies inherit the parent's Notation.
 - `sigverify.WithRepositoryPolicy(match, opts...)` gives matching
   repositories a verifier of their own (keys, identity) that shares the
   parent's trusted root (`sharedMaterial`); `Attached` and `Manifest` pick it
@@ -260,7 +271,13 @@ install.sh           curl | sh installer for GitHub release binaries
   `SignLegacy` (.sig payload + annotations), and with a
   `NewKeyPair`: `SignImageWithKey`, `SignLegacyWithKey`. Verify them with
   `sigverify.New(s.Material())`; a second `sigtest.New()` gives an untrusted
-  instance for invalid signatures. `internal/ui/verify_test.go` pushes signed
+  instance for invalid signatures. Notation: `sigtest.NewNotation(name,
+  subject)` is a CA with a code signing certificate (trusted identities need
+  C, ST and O in the subject), `Sign(desc)` makes a JWS envelope and
+  `WriteNotationConfig(dir, policies, cas...)` a trust policy and trust
+  store for `sigverify.LoadNotation`. cmd tests point `defaultNotationDir`
+  at a temp dir (`isolateConfig`), since macOS ignores `XDG_CONFIG_HOME`.
+  `internal/ui/verify_test.go` pushes signed
   images to `ocitest` (`signedRegistry`), `document_test.go` SBOMs, reports,
   VEX, a signed provenance and a BuildKit attestation manifest
   (`contentRegistry`). `internal/content` tests parse the files in `testdata`.

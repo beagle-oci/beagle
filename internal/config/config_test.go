@@ -28,6 +28,7 @@ contexts:
     sigstore-root: root.json
     keys: [cosign.pub]
     insecure-ignore-tlog: true
+    notation-config: notation
 aliases:
   app: open demo/app:v1.0.0
   h: ctx hub
@@ -56,7 +57,8 @@ func TestParse(t *testing.T) {
 	}
 	local, _ := c.Context("local")
 	if !local.PlainHTTP || !local.Insecure || !local.NoHarbor || !local.InsecureIgnoreTlog ||
-		local.SigstoreRoot != "/home/me/.config/beagle/root.json" || local.Keys[0] != "/home/me/.config/beagle/cosign.pub" {
+		local.SigstoreRoot != "/home/me/.config/beagle/root.json" || local.Keys[0] != "/home/me/.config/beagle/cosign.pub" ||
+		local.NotationConfig != "/home/me/.config/beagle/notation" {
 		t.Errorf("local %+v", local)
 	}
 	if _, ok := c.Context("nope"); ok {
@@ -87,6 +89,7 @@ func TestParseErrors(t *testing.T) {
 		"current-context: b\ncontexts: [{name: a, registry: x}]":                                                `current-context "b" is not defined`,
 		"contexts: [{name: a, registry: x, plain-http: true, https: true}]":                                     "plain-http and https exclude each other",
 		"contexts: [{name: a, registry: x, no-verify: true, keys: [k]}]":                                        "no-verify excludes",
+		"contexts: [{name: a, registry: x, no-verify: true, notation-config: n}]":                               "no-verify excludes",
 		"contexts: [{name: a, registry: x, no-verify: true, policies: [{repositories: [r], keys: [k]}]}]":       "no-verify excludes",
 		"contexts: [{name: a, registry: x, policies: [{keys: [k]}]}]":                                           "policy 1 matches no repositories",
 		"contexts: [{name: a, registry: x, policies: [{repositories: [' '], keys: [k]}]}]":                      "empty repository pattern",

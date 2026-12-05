@@ -313,13 +313,15 @@ const demoConfig = `# Written by make seed: contexts for the demo registry. In b
 current-context: demo
 contexts:
   # Trusts what release@beagle.example signed: demo/docs:latest, signed by
-  # someone else, shows up as untrusted.
+  # someone else, shows up as untrusted. The Notation trust policy trusts
+  # the demo CA for {{.Prefix}}/app.
   - name: demo
     registry: {{.Host}}/{{.Prefix}}/app{{.PlainHTTP}}
     sigstore-root: {{.Root}}
     keys: [{{.Key}}]
     certificate-identity: release@beagle.example
     certificate-oidc-issuer: https://accounts.beagle.example
+    notation-config: {{.Notation}}
   # The same, but the docs team signs its own repository.
   - name: demo-docs-team
     registry: {{.Host}}/{{.Prefix}}/docs{{.PlainHTTP}}
@@ -327,6 +329,7 @@ contexts:
     keys: [{{.Key}}]
     certificate-identity: release@beagle.example
     certificate-oidc-issuer: https://accounts.beagle.example
+    notation-config: {{.Notation}}
     policies:
       - repositories: [{{.Prefix}}/docs]
         certificate-identity: intern@beagle.example
@@ -341,7 +344,7 @@ aliases:
 
 // writeDemoConfig writes demoConfig with paths relative to the config file
 // and checks that beagle reads it.
-func writeDemoConfig(path string, s *seeder, trustedRoot, publicKey string) error {
+func writeDemoConfig(path string, s *seeder, trustedRoot, publicKey, notationDir string) error {
 	rel := func(p string) (string, error) {
 		dir, err := filepath.Abs(filepath.Dir(path))
 		if err != nil {
@@ -361,13 +364,17 @@ func writeDemoConfig(path string, s *seeder, trustedRoot, publicKey string) erro
 	if err != nil {
 		return err
 	}
+	notation, err := rel(notationDir)
+	if err != nil {
+		return err
+	}
 	plain := ""
 	if s.plainHTTP {
 		plain = "\n    plain-http: true"
 	}
 	var b strings.Builder
 	err = template.Must(template.New("config").Parse(demoConfig)).Execute(&b, map[string]string{
-		"Host": s.host, "Prefix": s.prefix, "Root": root, "Key": key, "PlainHTTP": plain,
+		"Host": s.host, "Prefix": s.prefix, "Root": root, "Key": key, "Notation": notation, "PlainHTTP": plain,
 	})
 	if err != nil {
 		return err

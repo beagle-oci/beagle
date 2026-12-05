@@ -19,8 +19,8 @@ type Fetcher interface {
 	FetchBlob(ctx context.Context, repo string, desc ocispec.Descriptor, maxSize int64) ([]byte, error)
 }
 
-// Signature verifies one signature attached to subject. Only cosign
-// signatures are verified; a bundle has to hold a cosign/sign statement or a
+// Signature verifies one signature attached to subject: cosign or, with
+// WithNotation, Notation. A bundle has to hold a cosign/sign statement or a
 // message signature to count as a signature of the subject.
 func (v *Verifier) Signature(ctx context.Context, f Fetcher, repo string, subject digest.Digest, ref oci.SignatureRef) Result {
 	r := v.Attached(ctx, f, repo, subject, ref)
@@ -35,8 +35,12 @@ func (v *Verifier) Signature(ctx context.Context, f Fetcher, repo string, subjec
 func (v *Verifier) Attached(ctx context.Context, f Fetcher, repo string, subject digest.Digest, ref oci.SignatureRef) Result {
 	v = v.forRepository(repo)
 	res := newResult(ref.Format)
-	if ref.Format != oci.FormatCosign {
-		return res.unverified("%s signatures are not verified yet", ref.Format)
+	switch ref.Format {
+	case oci.FormatCosign:
+	case oci.FormatNotation:
+		return v.verifyNotation(ctx, f, repo, subject, ref)
+	default:
+		return res.unverified("%s signatures are not verified", ref.Format)
 	}
 	m, err := f.FetchManifestReference(ctx, repo, ref.Reference())
 	if err != nil {

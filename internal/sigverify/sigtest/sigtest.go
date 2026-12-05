@@ -1,7 +1,9 @@
-// Package sigtest creates cosign signatures for tests and demos. It signs
-// with sigstore-go's virtual Sigstore instance (Fulcio, Rekor, CT log and
-// timestamp authority in memory), so the results verify against Material or
-// TrustedRootJSON and nothing else.
+// Package sigtest creates cosign and Notation signatures for tests and demos.
+// Cosign signatures come from sigstore-go's virtual Sigstore instance (Fulcio,
+// Rekor, CT log and timestamp authority in memory), so they verify against
+// Material or TrustedRootJSON and nothing else. Notation signatures come from
+// a throwaway certificate authority (NewNotation) whose trust store and trust
+// policy WriteNotationConfig writes.
 package sigtest
 
 import (

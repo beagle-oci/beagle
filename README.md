@@ -156,12 +156,13 @@ beagle --context prod library/nginx       # a repository in the registry of a co
 | `--https`      | Force HTTPS, even for `localhost`                     |
 | `--insecure`   | Skip TLS certificate verification                     |
 | `--no-harbor`  | Do not use the Harbor API, even on Harbor             |
-| `--no-verify`  | Do not verify cosign signatures                       |
+| `--no-verify`  | Do not verify signatures                              |
 | `--sigstore-root <file>` | Verify against this `trusted_root.json` instead of the Sigstore public-good instance |
 | `--key <file>` | Verify key-signed signatures with this public key (repeatable), like `cosign verify --key` |
 | `--insecure-ignore-tlog` | Accept key-signed signatures that are not in a transparency log |
 | `--certificate-identity <id>` / `--certificate-identity-regexp <re>` | Trust keyless signatures only from this signer (email or URI) |
 | `--certificate-oidc-issuer <url>` / `--certificate-oidc-issuer-regexp <re>` | ... and only from this OIDC issuer |
+| `--notation-config <dir>` | Verify Notation signatures with the trust policy and trust store in this directory (default: notation's own, if it has a trust policy) |
 | `--config <file>` | Read contexts, aliases and skin from this file (default `~/.config/beagle/config.yaml`) |
 | `--context <name>` | Use this context of the config file             |
 | `--version`    | Print the version                                     |
@@ -187,6 +188,7 @@ contexts:
     policies:                     # other signers for some repositories
       - repositories: ["library/*", "team-a/**"]
         keys: [~/keys/team-a.pub]
+    notation-config: notation-prod     # Notation trust policy and trust store
   - name: ghcr
     registry: ghcr.io/my-org/my-app
   - name: local
@@ -202,15 +204,17 @@ skin:
 
 The settings of a context are named like the flags: `plain-http`, `https`,
 `insecure`, `no-harbor`, `no-verify`, `sigstore-root`, `keys` (a list, like
-repeated `--key`), `insecure-ignore-tlog` and the four `certificate-...`
-settings. Flags on the command line override the context. A registry given
-as argument takes the settings of the first context for that registry, so
-`beagle harbor.example.com/library/nginx` also uses `prod` above.
+repeated `--key`), `insecure-ignore-tlog`, the four `certificate-...`
+settings and `notation-config`. Flags on the command line override the
+context. A registry given as argument takes the settings of the first context
+for that registry, so `beagle harbor.example.com/library/nginx` also uses
+`prod` above.
 
 `policies` trust other signers for the repositories they match (`*` within a
 path segment, `**` across segments): a matching policy's keys and identity
 replace those of the context; the first match wins. The trusted root stays
-that of the context.
+that of the context. Policies are for cosign; Notation's trust policy has
+registry scopes of its own.
 
 In beagle, `:ctx` lists the contexts and `enter` (or `:ctx <name>`) switches:
 beagle connects with that context's own settings and starts over in its
@@ -257,9 +261,9 @@ referrers, or the tag fallback) and the older `sha256-<hex>.sig` tags.
 | `SIGNED` | Meaning |
 | -------- | ------- |
 | `✓ cosign` | At least one signature is valid (and from the expected signer, if you set one) |
-| `! cosign` | A signature is valid, but not from the expected signer |
+| `! cosign` | A signature is valid, but not from the expected signer (Notation: not trusted by the trust policy) |
 | `✗ cosign` | Signatures are attached, but none is valid |
-| `? notation` | Attached, but cannot be verified: Notation (not supported yet), signed with a key not given with `--key`, or the trusted root or registry was unavailable |
+| `? notation` | Attached, but cannot be verified: no Notation trust policy for the repository, signed with a key not given with `--key`, or the trusted root or registry was unavailable |
 | `… cosign` | Being verified |
 | `• cosign` | Attached, not verified (`--no-verify`, or on Docker Hub until you open the manifest) |
 
@@ -294,6 +298,25 @@ Sigstore instance or offline use pass its `trusted_root.json` with
 `--sigstore-root`. On Docker Hub the tag list does not verify on its own,
 because fetching signature manifests counts against the pull rate limit;
 opening a manifest verifies its signatures.
+
+#### Notation
+
+beagle verifies Notation signatures (JWS and COSE envelopes) the way
+`notation verify` does, with notation's configuration: the trust policy
+(`trustpolicy.oci.json` or `trustpolicy.json`) and the X.509 trust stores
+under `truststore/x509/` (`ca`, `signingAuthority`, `tsa`). It reads
+notation's own directory (`~/Library/Application Support/notation` on macOS,
+`~/.config/notation` on Linux) if it holds a trust policy, so what you set up
+with `notation cert add` and `notation policy import` applies in beagle too;
+`--notation-config <dir>` or a context's `notation-config` names another one.
+
+The trust policy decides per registry scope, e.g.
+`registry.example.com/my-org/my-app`, matched against the registry as you
+name it in beagle. A valid signature whose certificate chain or identity the
+policy does not trust gets a `!`, also at the `audit` level; `skip`, a
+repository without a policy and signatures that need a verification plugin
+stay `?`. Certificates are checked for revocation (OCSP and CRL, cached like
+notation does).
 
 ### Content viewer
 
@@ -414,7 +437,9 @@ screen: use `:repo demo/app` (or `demo/chart`, `demo/docs`) to get going.
 The demo signatures come from a virtual Sigstore instance; `make seed` writes
 its trust root to `bin/demo-trusted-root.json`. `v0.9.0` carries a signature
 from another instance and shows up as invalid. `demo/chart:0.2.0` is signed
-with a key; `make seed` writes its public key to `bin/demo-cosign.pub`.
+with a key; `make seed` writes its public key to `bin/demo-cosign.pub`. The
+amd64 image of `v1.0.0` also has a Notation signature from a demo CA, whose
+trust store and trust policy go to `bin/demo-notation`.
 
 `make seed` also writes `bin/demo-config.yaml` with contexts for the demo,
 which `make run-demo` uses. Its context `demo` expects
@@ -447,8 +472,8 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
 
 ## Roadmap
 
-1. Signature verification: cosign (keyless, `--key`, expected signer, policies
-   per repository) is done; next is Notation (trust policy and store)
+1. Signature verification: done for cosign (keyless, `--key`, expected
+   signer, policies per repository) and Notation (trust policy and store)
 2. SBOM, attestation and vulnerability report viewer (`v`): done for SPDX,
    CycloneDX (SBOM, vulnerabilities and VEX), SLSA provenance, SARIF, Trivy
    JSON, OpenVEX and CSAF; next is applying VEX statements to the findings of

@@ -90,7 +90,8 @@ type Result struct {
 	Signer string
 	// Key names the public key a key-signed signature verified with.
 	Key string
-	// Issuer is the OIDC issuer that vouched for Signer.
+	// Issuer is the OIDC issuer that vouched for Signer or, for Notation,
+	// the certificate authority that issued the signing certificate.
 	Issuer string
 	// SourceRepository and SourceRevision are set for CI identities, e.g.
 	// GitHub Actions.
@@ -154,6 +155,7 @@ type Verifier struct {
 	ignoreTlog bool
 	identity   *Identity
 	policies   []*repositoryPolicy
+	notation   *Notation
 
 	mu           sync.Mutex
 	material     root.TrustedMaterial
@@ -263,9 +265,11 @@ func newVerifier(source string, load func() (root.TrustedMaterial, error), opts 
 		o(v)
 	}
 	for _, p := range v.policies {
-		// Policies share the trusted root, loaded once by v.
+		// Policies share the trusted root, loaded once by v, and Notation,
+		// whose trust policy has scopes of its own.
 		p.verifier = newVerifier(source, v.sharedMaterial, p.opts)
 		p.verifier.now = func() time.Time { return v.now() }
+		p.verifier.notation = v.notation
 	}
 	return v
 }
@@ -309,6 +313,9 @@ func (v *Verifier) Source() string {
 		src += ", 1 repository policy"
 	default:
 		src += fmt.Sprintf(", %d repository policies", n)
+	}
+	if v.notation != nil {
+		src += "; " + v.notation.Source()
 	}
 	return src
 }
