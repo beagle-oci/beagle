@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"github.com/beagle-oci/beagle/internal/oci"
@@ -183,11 +184,15 @@ func (v *manifestView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 		return push(newRawManifestView(v.repo, v.reference, v.desc))
 	case key.Matches(msg, keys.View):
 		// The selected layer, or the first readable one.
+		var subjects []digest.Digest
+		if s, ok := documentSubject(v.manifest, v.reference); ok {
+			subjects = append(subjects, s)
+		}
 		if sel, ok := v.list.selected(); ok && strings.HasPrefix(sel.role, "layer") {
 			d := sel.desc
-			return push(newDocumentView(v.repo, v.manifest.Descriptor, &d))
+			return push(newDocumentView(v.repo, v.manifest.Descriptor, &d, subjects...))
 		}
-		return push(newDocumentView(v.repo, v.manifest.Descriptor, nil))
+		return push(newDocumentView(v.repo, v.manifest.Descriptor, nil, subjects...))
 	case key.Matches(msg, keys.Subject):
 		if s := v.manifest.Subject; s != nil {
 			d := *s

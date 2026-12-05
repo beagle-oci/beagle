@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -16,6 +17,10 @@ type cdxVulnerability struct {
 	Ratings []struct {
 		Severity string `json:"severity"`
 	} `json:"ratings"`
+	// References are other IDs of the vulnerability, like a GHSA.
+	References []struct {
+		ID string `json:"id"`
+	} `json:"references"`
 	Description    string `json:"description"`
 	Recommendation string `json:"recommendation"`
 	Analysis       *struct {
@@ -23,6 +28,7 @@ type cdxVulnerability struct {
 		Justification string   `json:"justification"`
 		Response      []string `json:"response"`
 		Detail        string   `json:"detail"`
+		LastUpdated   string   `json:"lastUpdated"`
 	} `json:"analysis"`
 	Affects []cdxAffects `json:"affects"`
 }
@@ -52,8 +58,10 @@ type cdxBOM struct {
 	// components by bom-ref
 	components map[string]cdxComponent
 	// subject names the BOM's own component, for vulnerabilities that do
-	// not say what they affect.
-	subject string
+	// not say what they affect; subjectRef is its bom-ref.
+	subject, subjectRef string
+	// timestamp is when the BOM was made.
+	timestamp string
 }
 
 // component resolves ref: a bom-ref of this BOM or a BOM-Link
@@ -79,6 +87,26 @@ func (b cdxBOM) product(ref string) string {
 		return name
 	}
 	return cmp.Or(c.Purl, strings.TrimSpace(c.fullName()+" "+c.Version))
+}
+
+// vexProduct reads what a reference in affects points to: the BOM's own
+// component or another container is the artifact, other components and
+// references into other BOMs are packages.
+func (b cdxBOM) vexProduct(ref string) vexProduct {
+	c, name, ok := b.component(ref)
+	switch {
+	case !ok:
+		return packageOf(name)
+	case name == b.subjectRef:
+		return vexProduct{artifact: true, name: c.fullName()}
+	case c.Purl != "":
+		p := productOf(c.Purl)
+		p.artifact = p.artifact || c.Type == "container"
+		return p
+	case c.Type == "container":
+		return vexProduct{artifact: true, name: c.fullName()}
+	}
+	return vexProduct{name: c.fullName(), version: c.Version}
 }
 
 // cdxVulnerabilities turns the vulnerabilities of a BOM into VEX statements
@@ -125,11 +153,24 @@ func cdxStatements(bom cdxBOM, vulns []cdxVulnerability) *Document {
 			why = oneLine(v.Recommendation)
 		}
 		var products []string
+		st := vexStatement{status: status, why: why, vulns: []string{v.ID}}
+		for _, r := range v.References {
+			st.vulns = append(st.vulns, r.ID)
+		}
 		for _, a := range v.Affects {
 			products = append(products, bom.product(a.Ref))
+			st.products = append(st.products, bom.vexProduct(a.Ref))
 		}
 		if len(products) == 0 && bom.subject != "" {
 			products = []string{bom.subject}
+		}
+		if v.Analysis != nil {
+			st.time = parseTime(cmp.Or(v.Analysis.LastUpdated, bom.timestamp))
+		} else {
+			st.time = parseTime(bom.timestamp)
+		}
+		if slices.Contains(vexStatuses, status) {
+			doc.statements = append(doc.statements, st)
 		}
 		counts[status]++
 		doc.Rows = append(doc.Rows, Row{
@@ -182,7 +223,9 @@ func cdxFindings(bom cdxBOM, vulns []cdxVulnerability) *Document {
 			c, name, ok := bom.component(a.Ref)
 			f.pkg = name
 			if ok {
-				f.pkg, f.installed = c.fullName(), c.Version
+				f.pkg, f.installed, f.purl = c.fullName(), c.Version, c.Purl
+			} else if _, isPurl := parsePurl(name); isPurl {
+				f.purl = name
 			}
 			if len(a.Versions) > 0 {
 				f.installed = cmp.Or(a.Versions[0].Version, f.installed)

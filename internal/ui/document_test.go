@@ -122,7 +122,8 @@ func TestDocumentViewReportsAndProvenance(t *testing.T) {
 		filter string
 		want   []string
 	}{
-		{"sarif", []string{"findings(", "Vulnerability report (SARIF 2.1.0)", "1 critical, 1 high, 1 low", "CVE-2026-0001", "libssl3", "3.3.2-r0"}},
+		// The CycloneDX VEX attestation says libssl3 is not affected.
+		{"sarif", []string{"findings(", "Vulnerability report (SARIF 2.1.0)", "1 critical, 1 low open, 1 resolved by VEX", "CVE-2026-0001", "libcrypto3", "3.3.2-r1"}},
 		{"openvex", []string{"statements(", "VEX (OpenVEX v0.2.0)", "not_affected", "under_investigation"}},
 		{"cyclonedx.org/bom", []string{"statements(", "VEX (CycloneDX 1.6)", "Predicate:", "code_not_reachable", "update: Rebuild on musl"}},
 		{"csaf", []string{"statements(", "VEX (CSAF 2.0)", "ACME PSIRT", "ACME-VEX-2026-0042 version 3", "JUSTIFICATION / ACTION", "vulnerable_code_not_in_execute_path"}},
@@ -144,7 +145,7 @@ func TestDocumentViewTables(t *testing.T) {
 	h.expect("manifest", "manifest(")
 	openReferrer(h, "cyclonedx+json")
 	h.key("v")
-	h.expect("packages", "packages(content/app@", "SBOM (CycloneDX 1.6)", "Findings:", "1 critical, 3 high", "<tab>", "jackson-databind")
+	h.expect("packages", "packages(content/app@", "SBOM (CycloneDX 1.6)", "Findings:", "1 critical, 2 high, 1 low, 1 unknown open, 1 resolved by VEX", "<tab>", "jackson-databind")
 
 	h.key("tab")
 	h.expect("findings", "findings(content/app@", "SEVERITY", "FIXED", "CVE-2020-9548", "2.9.10.4", "6.0.3.1, 5.2.4.3")

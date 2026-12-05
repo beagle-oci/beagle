@@ -221,12 +221,13 @@ func parseCycloneDX(data []byte) (*Document, error) {
 
 	var fields []Field
 	if c := d.Metadata.Component; c != nil {
-		bom.subject = strings.TrimSpace(c.fullName() + " " + c.Version)
+		bom.subject, bom.subjectRef = strings.TrimSpace(c.fullName()+" "+c.Version), c.BOMRef
 		if c.BOMRef != "" {
 			bom.components[c.BOMRef] = *c
 		}
 		fields = append(fields, field("Name", bom.subject)...)
 	}
+	bom.timestamp = d.Metadata.Timestamp
 	fields = append(fields, timeField("Created", d.Metadata.Timestamp)...)
 	fields = append(fields, field("Tools", cdxTools(d.Metadata.Tools))...)
 
@@ -240,6 +241,7 @@ func parseCycloneDX(data []byte) (*Document, error) {
 	if vulns != nil {
 		doc.Fields = append(doc.Fields, vulns.Fields...)
 		doc.More = append(doc.More, vulns.Table)
+		doc.statements = vulns.statements
 	}
 	return doc, nil
 }

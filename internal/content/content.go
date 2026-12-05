@@ -28,6 +28,8 @@ type Document struct {
 	// vulnerabilities of an SBOM that also lists them.
 	Table
 	More []Table
+	// statements are the VEX statements of a VEX document, for ApplyVEX.
+	statements []vexStatement
 }
 
 // Table is a table of items.
@@ -64,6 +66,11 @@ type Row struct {
 	Severity string
 	// Copy is the value worth copying: a purl, a vulnerability ID, a URI.
 	Copy string
+	// VEX is the status of the VEX statement that covers a finding, set by
+	// ApplyVEX.
+	VEX string
+	// finding is the vulnerability finding a row shows, for ApplyVEX.
+	finding *finding
 }
 
 // ErrUnsupported means the data is no document this package knows.

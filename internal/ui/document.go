@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"github.com/beagle-oci/beagle/internal/compare"
@@ -54,6 +56,8 @@ type documentView struct {
 	// openHint describes it per table.
 	open     func(table string, r content.Row) tea.Cmd
 	openHint func(table string) string
+	// showResolved shows the findings VEX statements resolve.
+	showResolved bool
 }
 
 // documentPart is a document and the layer it came from (empty for a
@@ -76,11 +80,21 @@ type documentLoadedMsg struct {
 func (m documentLoadedMsg) target() int { return m.viewID }
 
 // newDocumentView shows the documents in manifest, starting with the one in
-// layer, or the first if layer is nil.
-func newDocumentView(repo string, manifest ocispec.Descriptor, layer *ocispec.Descriptor) *documentView {
+// layer, or the first if layer is nil. VEX documents attached to the
+// manifest's subject, or to subjects (the subject first, then the index it
+// is part of), apply to the findings of vulnerability reports.
+func newDocumentView(repo string, manifest ocispec.Descriptor, layer *ocispec.Descriptor, subjects ...digest.Digest) *documentView {
 	v := newTableView(repo, "content", repo+"@"+shortDigest(manifest.Digest))
 	v.load = func(ctx context.Context, e *env) ([]documentPart, int, error) {
-		return loadDocuments(ctx, e.client, repo, manifest, layer)
+		docs, start, m, err := loadDocuments(ctx, e.client, repo, manifest, layer)
+		if err != nil {
+			return nil, 0, err
+		}
+		subjects := slices.Clone(subjects)
+		if s, ok := documentSubject(m, ""); ok && !slices.Contains(subjects, s) {
+			subjects = append([]digest.Digest{s}, subjects...)
+		}
+		return applyVEX(ctx, e.client, repo, docs, subjects), start, nil
 	}
 	return v
 }
@@ -93,10 +107,15 @@ func singleDocument(doc *content.Document) []documentPart {
 // newTableView sets up a documentView without a loader.
 func newTableView(repo, crumb, subject string) *documentView {
 	v := &documentView{repo: repo, crumbName: crumb, subjectText: subject, titleText: crumb}
-	v.list = newList(nil, func(r content.Row) []string { return r.Cells }, func(content.Row) lipgloss.Style { return styleRow })
+	v.list = newList(nil, func(r content.Row) []string { return r.Cells }, func(r content.Row) lipgloss.Style {
+		if r.Resolved() {
+			return styleMuted
+		}
+		return styleRow
+	})
 	v.list.cell = func(r content.Row, col int) *lipgloss.Style {
 		cols := v.current().Columns
-		if col >= len(cols) {
+		if col >= len(cols) || r.Resolved() {
 			return nil
 		}
 		switch cols[col].Title {
@@ -179,8 +198,23 @@ func (v *documentView) showTable() {
 		}
 	}
 	v.list.cols = cols
-	v.list.setItems(t.Rows)
+	rows := t.Rows
+	if !v.showResolved {
+		rows = slices.DeleteFunc(slices.Clone(rows), content.Row.Resolved)
+	}
+	v.list.setItems(rows)
 	v.layout()
+}
+
+// resolved counts the findings of the current table that VEX resolves.
+func (v *documentView) resolved() int {
+	n := 0
+	for _, r := range v.current().Rows {
+		if r.Resolved() {
+			n++
+		}
+	}
+	return n
 }
 
 func (v *documentView) title() string {
@@ -206,6 +240,13 @@ func (v *documentView) hints() []hint {
 		if s := v.openHint(v.current().Item); s != "" {
 			h = append([]hint{{"enter", s}}, h...)
 		}
+	}
+	if n := v.resolved(); n > 0 {
+		desc := fmt.Sprintf("show %d resolved by VEX", n)
+		if v.showResolved {
+			desc = "hide resolved by VEX"
+		}
+		h = append(h, hint{"a", desc})
 	}
 	if len(v.tables) > 1 {
 		h = append([]hint{{"tab", v.nextLabel()}}, h...)
@@ -256,12 +297,12 @@ func (v *documentView) init(e *env) tea.Cmd {
 }
 
 // loadDocuments reads the layers of manifest that hold a document and
-// returns them with the index of layer among them (0 if layer is nil). It
-// fails if none does, or if layer does not.
-func loadDocuments(ctx context.Context, c *oci.Client, repo string, manifest ocispec.Descriptor, layer *ocispec.Descriptor) ([]documentPart, int, error) {
+// returns them with the index of layer among them (0 if layer is nil), and
+// the manifest. It fails if none does, or if layer does not.
+func loadDocuments(ctx context.Context, c *oci.Client, repo string, manifest ocispec.Descriptor, layer *ocispec.Descriptor) ([]documentPart, int, *oci.Manifest, error) {
 	m, err := c.FetchManifestReference(ctx, repo, manifest.Digest.String())
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	var docs []documentPart
 	start := 0
@@ -274,7 +315,7 @@ func loadDocuments(ctx context.Context, c *oci.Client, repo string, manifest oci
 		doc, err := loadLayer(ctx, c, repo, l)
 		if err != nil {
 			if selected {
-				return nil, 0, err
+				return nil, 0, nil, err
 			}
 			last = err
 			continue
@@ -285,12 +326,12 @@ func loadDocuments(ctx context.Context, c *oci.Client, repo string, manifest oci
 		docs = append(docs, documentPart{doc: doc, layer: l})
 	}
 	if len(docs) > 0 {
-		return docs, start, nil
+		return docs, start, m, nil
 	}
 	if last == nil || errors.Is(last, content.ErrUnsupported) {
-		return nil, 0, errors.New("no SBOM, provenance, vulnerability report or VEX in this manifest")
+		return nil, 0, nil, errors.New("no SBOM, provenance, vulnerability report or VEX in this manifest")
 	}
-	return nil, 0, last
+	return nil, 0, nil, last
 }
 
 // loadLayer reads and parses one layer.
@@ -319,6 +360,9 @@ func (v *documentView) update(e *env, msg tea.Msg) tea.Cmd {
 			}
 		case key.Matches(msg, keys.Reload):
 			return v.init(e)
+		case key.Matches(msg, keys.ToggleAll) && v.resolved() > 0:
+			v.showResolved = !v.showResolved
+			v.showTable()
 		case key.Matches(msg, keys.Open) && v.open != nil:
 			if row, ok := v.list.selected(); ok {
 				return v.open(v.current().Item, row)
@@ -375,6 +419,8 @@ func (v *documentView) render() string {
 		return v.summary()
 	case len(t.Rows) == 0:
 		return v.summary() + "\n\n" + styleMuted.Render(fmt.Sprintf(" No %s.", t.Item))
+	case len(v.list.items) == 0 && !v.showResolved:
+		return v.summary() + "\n\n" + styleMuted.Render(fmt.Sprintf(" No open %s: VEX resolves all %d (a shows them).", t.Item, len(t.Rows)))
 	}
 	return v.summary() + "\n\n" + v.list.view()
 }
