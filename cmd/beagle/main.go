@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/beagle-oci/beagle/internal/config"
 	"github.com/beagle-oci/beagle/internal/dockerhub"
+	"github.com/beagle-oci/beagle/internal/ghcr"
 	"github.com/beagle-oci/beagle/internal/harbor"
 	"github.com/beagle-oci/beagle/internal/meta"
 	"github.com/beagle-oci/beagle/internal/oci"
@@ -36,6 +38,8 @@ Usage:
   beagle [flags]                      (the current-context of the config file)
 
 On Harbor, beagle lists projects via the Harbor API (no admin rights needed).
+On GHCR, it lists the packages of a user or organization via the GitHub API,
+with the token of docker login ghcr.io or GH_TOKEN / GITHUB_TOKEN.
 
 Contexts in the config file (~/.config/beagle/config.yaml, $BEAGLE_CONFIG or
 --config) store registries with their settings; flags override them. A
@@ -43,6 +47,7 @@ registry given as argument takes the settings of the first context for it.
 
 Examples:
   beagle ghcr.io/oras-project/oras
+  beagle ghcr.io/oras-project
   beagle localhost:5050
   beagle --insecure harbor.example.com/library/nginx:1.27
   beagle --context prod library/nginx
@@ -361,6 +366,16 @@ func connect(ctx context.Context, s settings) (ui.Options, error) {
 	if err != nil {
 		return ui.Options{}, err
 	}
+	var gh *ghcr.Client
+	namespace := ""
+	if client.Host() == ghcrHost {
+		gh = newGitHub(ctx, client)
+		// GHCR keeps packages under their owner: ghcr.io/<owner> names a
+		// user or organization, not a repository.
+		if repo != "" && ref == "" && !strings.Contains(repo, "/") {
+			namespace, repo = strings.ToLower(repo), ""
+		}
+	}
 	if err := client.Ping(ctx, repo); err != nil {
 		if oci.IsUnauthorized(err) {
 			return ui.Options{}, fmt.Errorf("%s requires authentication, run 'docker login %s' (or 'oras login') first: %w", host, host, err)
@@ -369,19 +384,46 @@ func connect(ctx context.Context, s settings) (ui.Options, error) {
 	}
 
 	var hc *harbor.Client
-	if !s.noHarbor {
+	if !s.noHarbor && gh == nil {
 		hc = detectHarbor(ctx, client)
 	}
-	return ui.Options{
+	opts := ui.Options{
 		Client:     client,
 		Harbor:     hc,
-		Metadata:   selectProvider(client, hc),
+		Metadata:   selectProvider(client, hc, gh),
 		Verifier:   verifier,
 		Version:    version,
 		Repository: repo,
 		Reference:  ref,
+		Namespace:  namespace,
 		Context:    s.context,
-	}, nil
+	}
+	if gh != nil {
+		opts.Lister = gh
+	}
+	return opts, nil
+}
+
+// ghcrHost and githubAPI are GHCR and the GitHub API it is described by;
+// tests point them at fakes.
+var (
+	ghcrHost  = ghcr.Host
+	githubAPI = ghcr.DefaultBaseURL
+)
+
+// newGitHub returns a client of GitHub's packages API for GHCR with the
+// token of docker login ghcr.io, or of GH_TOKEN or GITHUB_TOKEN. Without a
+// token it lists nothing, and the UI says how to provide one.
+func newGitHub(ctx context.Context, client *oci.Client) *ghcr.Client {
+	// A failing credential helper leaves the environment.
+	cred, _ := client.Credential(ctx)
+	token, source := ghcr.FindToken(cred.Password, os.Getenv)
+	// Its own HTTP client: the token goes to api.github.com with full TLS
+	// verification, whatever --insecure says about the registry.
+	gh := ghcr.New(&http.Client{}, token, source)
+	gh.BaseURL = githubAPI
+	gh.UserAgent = "beagle/" + version
+	return gh
 }
 
 // newVerifier sets up signature verification for registry: cosign against
@@ -513,10 +555,12 @@ func describeVerification(c *config.Context) string {
 
 // selectProvider picks the vendor API that adds push/pull times and scan
 // results to the tag list, or nil for registries without one.
-func selectProvider(client *oci.Client, hc *harbor.Client) meta.Provider {
+func selectProvider(client *oci.Client, hc *harbor.Client, gh *ghcr.Client) meta.Provider {
 	switch {
 	case hc != nil:
 		return hc
+	case gh != nil && gh.HasToken():
+		return gh
 	case client.Host() == "docker.io":
 		hub := dockerhub.New(client.HTTPClient())
 		hub.UserAgent = "beagle/" + version

@@ -30,12 +30,18 @@ type Options struct {
 	Harbor *harbor.Client
 	// Metadata provides vendor tag metadata such as push/pull times. Optional.
 	Metadata meta.Provider
+	// Lister lists the repositories of a namespace (GHCR). Optional; beagle
+	// then starts in a namespace instead of the catalog.
+	Lister meta.Lister
 	// Verifier verifies cosign signatures. Optional; nil disables verification.
 	Verifier *sigverify.Verifier
 	Version  string
 	// Repository and Reference optionally select where beagle starts.
 	Repository string
 	Reference  string
+	// Namespace is where to start with a Lister; the namespace of
+	// Repository or the user of the credentials if empty.
+	Namespace string
 
 	// Context names the context of the config file in use, if any.
 	Context string
@@ -118,7 +124,7 @@ func (a *App) connect(opts Options) {
 		a.envCancel()
 	}
 	ctx, cancel := context.WithCancel(a.root)
-	a.env = &env{ctx: ctx, client: opts.Client, harbor: opts.Harbor, meta: opts.Metadata, verifier: opts.Verifier}
+	a.env = &env{ctx: ctx, client: opts.Client, harbor: opts.Harbor, meta: opts.Metadata, lister: opts.Lister, verifier: opts.Verifier}
 	a.envCancel = cancel
 }
 
@@ -127,17 +133,25 @@ func (a *App) Init() tea.Cmd {
 	return tea.Batch(append(a.start(), a.startSpinner())...)
 }
 
-// start pushes the start views: the repositories or Harbor projects, and the
-// repository and manifest beagle was asked to open.
+// start pushes the start views: the repositories, the Harbor projects or the
+// repositories of a namespace (GHCR), and the repository and manifest beagle
+// was asked to open.
 func (a *App) start() []tea.Cmd {
 	var cmds []tea.Cmd
-	if a.env.harbor != nil {
+	repo := a.env.client.NormalizeRepository(a.opts.Repository)
+	switch {
+	case a.env.harbor != nil:
 		cmds = append(cmds, a.pushView(newProjectsView()))
-	} else {
+	case a.env.lister != nil:
+		namespace := a.opts.Namespace
+		if namespace == "" {
+			namespace, _, _ = strings.Cut(repo, "/")
+		}
+		cmds = append(cmds, a.pushView(newNamespaceView(namespace)))
+	default:
 		cmds = append(cmds, a.pushView(newReposView()))
 	}
-	if a.opts.Repository != "" {
-		repo := a.env.client.NormalizeRepository(a.opts.Repository)
+	if repo != "" {
 		if a.env.harbor != nil {
 			project, _, _ := strings.Cut(repo, "/")
 			cmds = append(cmds, a.pushView(newProjectReposView(project)))
@@ -181,8 +195,8 @@ func (a *App) contextSwitched(msg contextSwitchedMsg) tea.Cmd {
 		return flash(flashError, "context %s: %v", msg.name, msg.err)
 	}
 	n := msg.opts
-	a.opts.Client, a.opts.Harbor, a.opts.Metadata, a.opts.Verifier = n.Client, n.Harbor, n.Metadata, n.Verifier
-	a.opts.Repository, a.opts.Reference, a.opts.Context = n.Repository, n.Reference, msg.name
+	a.opts.Client, a.opts.Harbor, a.opts.Metadata, a.opts.Lister, a.opts.Verifier = n.Client, n.Harbor, n.Metadata, n.Lister, n.Verifier
+	a.opts.Repository, a.opts.Reference, a.opts.Namespace, a.opts.Context = n.Repository, n.Reference, n.Namespace, msg.name
 	a.connect(a.opts)
 	a.stack, a.help = nil, false
 	return tea.Batch(append(a.start(), flash(flashInfo, "Switched to context %s", msg.name))...)
@@ -452,6 +466,12 @@ func (a *App) runCommand(line string) tea.Cmd {
 		if cmd == "projects" && a.env.harbor == nil {
 			return flash(flashError, "not a Harbor registry, use :repos")
 		}
+		if arg != "" {
+			if a.env.lister == nil {
+				return flash(flashError, "this registry lists no namespaces, use :repos")
+			}
+			return a.pushView(newNamespaceView(arg))
+		}
 		a.stack = a.stack[:1]
 		a.top().setSize(a.contentSize())
 		return a.top().init(a.env)
@@ -642,6 +662,10 @@ func (a *App) renderHeader(top view) string {
 			version = "detected (version hidden)"
 		}
 		info = append(info, [2]string{"Harbor", version})
+	}
+	if l := a.env.lister; l != nil {
+		name, status := l.About()
+		info = append(info, [2]string{name, status})
 	}
 	signatures := "not verified (--no-verify)"
 	if v := a.env.verifier; v != nil {

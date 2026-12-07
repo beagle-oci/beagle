@@ -201,6 +201,32 @@ func TestParseTargetDockerHub(t *testing.T) {
 	}
 }
 
+// GitHub package pages name ghcr.io repositories, package lists namespaces.
+func TestParseTargetGitHub(t *testing.T) {
+	for in, want := range map[string][2]string{
+		"https://github.com/orgs/Sigstore/packages/container/package/cosign%2Fcosign":  {"sigstore/cosign/cosign", ""},
+		"github.com/users/alice/packages/container/package/app?tag=v1":                 {"alice/app", "v1"},
+		"https://github.com/orgs/acme/packages/container/app/123456789?tag=latest":     {"acme/app", "latest"},
+		"https://github.com/orgs/acme/packages/container/app/123456789":                {"acme/app", ""},
+		"https://github.com/acme/app/pkgs/container/app":                               {"acme/app", ""},
+		"https://www.github.com/acme/tools/pkgs/container/tools%2Fcli/versions#top":    {"acme/tools/cli", ""},
+		"https://github.com/orgs/Acme/packages":                                        {"acme", ""},
+		"https://github.com/orgs/acme/packages?repo_name=app":                          {"acme", ""},
+		"https://github.com/alice?tab=packages":                                        {"alice", ""},
+		"https://github.com/orgs/acme/packages/container/package/app/versions?filters": {"acme/app", ""},
+	} {
+		if h, r, ref := ParseTarget(in); h != "ghcr.io" || [2]string{r, ref} != want {
+			t.Errorf("ParseTarget(%s) = %s %s %s", in, h, r, ref)
+		}
+	}
+	// Other GitHub pages are no registry.
+	for _, in := range []string{"https://github.com/acme/app", "github.com/acme", "github.com/orgs/acme/repositories", "github.com/orgs/acme/packages/container/package/%zz"} {
+		if h, _, _ := ParseTarget(in); h != "github.com" {
+			t.Errorf("ParseTarget(%s) host %s", in, h)
+		}
+	}
+}
+
 func TestPattern(t *testing.T) {
 	for pattern, cases := range map[string]map[string]bool{
 		"library/*": {"library/nginx": true, "library/a/b": false, "library": false, "x/library/nginx": false},
