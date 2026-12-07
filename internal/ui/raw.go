@@ -57,6 +57,16 @@ func newRawManifestView(repo, reference string, desc *ocispec.Descriptor) *rawVi
 	}
 }
 
+// newRawTextView shows a file taken from content beagle read already, like
+// the values.yaml of a chart.
+func newRawTextView(name string, data []byte) *rawView {
+	return &rawView{
+		name:  "raw",
+		label: name,
+		load:  func(context.Context, *env) ([]byte, error) { return data, nil },
+	}
+}
+
 func newRawBlobView(repo, role string, desc ocispec.Descriptor) *rawView {
 	return &rawView{
 		name:  "blob",
@@ -159,7 +169,7 @@ func formatContent(data []byte) (plain, rendered string) {
 	}
 	if utf8.Valid(data) {
 		plain = strings.ReplaceAll(string(data), "\t", "    ")
-		return plain, plain
+		return plain, sanitize(strings.ReplaceAll(plain, "\r\n", "\n"), true)
 	}
 	plain = fmt.Sprintf("binary content, %s", humanSize(int64(len(data))))
 	return plain, styleMuted.Render(plain)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"github.com/beagle-oci/beagle/internal/content"
@@ -145,7 +146,7 @@ func TestDocumentViewTables(t *testing.T) {
 	h.expect("manifest", "manifest(")
 	openReferrer(h, "cyclonedx+json")
 	h.key("v")
-	h.expect("packages", "packages(content/app@", "SBOM (CycloneDX 1.6)", "Findings:", "1 critical, 2 high, 1 low, 1 unknown open, 1 resolved by VEX", "<tab>", "jackson-databind")
+	h.expect("packages", "packages(content/app@", " packages │ findings ", "SBOM (CycloneDX 1.6)", "Findings:", "1 critical, 2 high, 1 low, 1 unknown open, 1 resolved by VEX", "<tab>", "jackson-databind")
 
 	h.key("tab")
 	h.expect("findings", "findings(content/app@", "SEVERITY", "FIXED", "CVE-2020-9548", "2.9.10.4", "6.0.3.1, 5.2.4.3")
@@ -166,7 +167,8 @@ func TestDocumentViewLayers(t *testing.T) {
 	h := newHarness(t, r, Options{Repository: contentRepo, Reference: "buildx"})
 	h.expect("manifest", "layer 2", "https://spdx.dev/Document", "https://slsa.dev/provenance/v0.2")
 	h.key("v")
-	h.expect("first layer", "SBOM (SPDX 2.3)", "Predicate:", "https://spdx.dev/Document",
+	// The tabs name the documents.
+	h.expect("first layer", " SBOM (SPDX 2.3) │ Provenance (SLSA v0.2) ", "Predicate:", "https://spdx.dev/Document",
 		"Document:", "1 of 2 in this manifest", "<tab>", "Provenance (SLSA v0.2)")
 	h.key("tab")
 	h.expect("second document", "Provenance (SLSA v0.2)", "2 of 2", "Entry point:")
@@ -183,7 +185,7 @@ func TestDocumentViewLayers(t *testing.T) {
 		t.Error("images should not advertise v")
 	}
 	h.key("v")
-	h.expect("nothing", "no SBOM, provenance, vulnerability report or VEX in this manifest")
+	h.expect("nothing", "no SBOM, provenance, vulnerability report, VEX or Helm chart in this manifest")
 	h.key("y")
 	if screen := h.expect("no raw content", "no SBOM"); strings.Contains(screen, "<blob>") {
 		t.Fatal("y without a document should stay put")
@@ -191,7 +193,8 @@ func TestDocumentViewLayers(t *testing.T) {
 }
 
 func TestDocumentHelpers(t *testing.T) {
-	for item, want := range map[string]string{"packages": "purl", "findings": "ID", "materials": "URI", "statements": "vulnerability", "values": "value"} {
+	for item, want := range map[string]string{"packages": "purl", "findings": "ID", "materials": "URI", "statements": "vulnerability", "values": "key",
+		"dependencies": "repository", "files": "path", "README": "line", "other": "value"} {
 		if got := copyWhat(item); got != want {
 			t.Errorf("copyWhat(%s) = %q", item, got)
 		}
@@ -236,5 +239,30 @@ func TestManifestInfoCountsAttestationManifests(t *testing.T) {
 		if got := manifestInfo(&oci.Manifest{MediaType: ocispec.MediaTypeImageIndex, Manifests: c.manifests}); got != c.want {
 			t.Errorf("got %q, want %q", got, c.want)
 		}
+	}
+}
+
+func TestTabBar(t *testing.T) {
+	labels := []string{"files", "values", "dependencies", "README"}
+	if got := ansi.Strip(tabBar(labels, 1, 80)); got != "  files │ values │ dependencies │ README " {
+		t.Errorf("all tabs: %q", got)
+	}
+	// Too narrow: the tabs around the current one, the rest marked.
+	for current, want := range map[int]string{
+		0: "  files │ values ›",
+		2: " ‹ dependencies │ README ",
+		3: " ‹ dependencies │ README ",
+	} {
+		if got := ansi.Strip(tabBar(labels, current, 32)); got != want {
+			t.Errorf("tab %d at width 32: %q, want %q", current, got, want)
+		}
+	}
+	// A label of its own wider than the room still shows.
+	if got := ansi.Strip(tabBar([]string{"a", strings.Repeat("x", 40), "b"}, 1, 20)); !strings.Contains(got, strings.Repeat("x", 40)) || !strings.HasPrefix(got, " ‹") {
+		t.Errorf("wide tab: %q", got)
+	}
+	// Labels come from registries, too.
+	if got := ansi.Strip(tabBar([]string{"a\x1b[2J", "b"}, 0, 80)); !strings.Contains(got, "a␛[2J") {
+		t.Errorf("control characters: %q", got)
 	}
 }

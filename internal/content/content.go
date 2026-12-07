@@ -1,7 +1,7 @@
 // Package content turns supply chain documents into something to look at:
 // SBOMs (SPDX, CycloneDX), build provenance (SLSA), vulnerability reports
 // (SARIF, Trivy, cosign vuln attestations, CycloneDX) and VEX (OpenVEX, CSAF,
-// CycloneDX).
+// CycloneDX), and Helm charts.
 //
 // Documents arrive plain or wrapped: in an in-toto statement, a DSSE
 // envelope, a Sigstore bundle or any stack of these. Parse unwraps them and
@@ -38,6 +38,10 @@ type Table struct {
 	Item    string
 	Columns []Column
 	Rows    []Row
+	// Source is the file the table shows, like a chart's values.yaml, for
+	// tables made from a file that is no document of its own.
+	Source     []byte
+	SourceName string
 }
 
 // Tables returns the main table followed by the others.
@@ -69,6 +73,9 @@ type Row struct {
 	// VEX is the status of the VEX statement that covers a finding, set by
 	// ApplyVEX.
 	VEX string
+	// Content is the file a row stands for, to look into: a text file or
+	// a vendored subchart of a Helm chart.
+	Content []byte
 	// finding is the vulnerability finding a row shows, for ApplyVEX.
 	finding *finding
 }
@@ -91,6 +98,9 @@ func Parse(data []byte) (*Document, error) {
 func parse(data []byte, depth int) (*Document, error) {
 	if depth > maxDepth {
 		return nil, errors.New("too deeply wrapped")
+	}
+	if depth == 0 && isGzip(data) {
+		return parseHelmChart(data)
 	}
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(data, &top); err != nil {

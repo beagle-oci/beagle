@@ -428,6 +428,12 @@ func (l *list[T]) refresh() {
 	var cellStyles [][]*lipgloss.Style
 	for i, it := range l.items {
 		r := l.row(it)
+		for c, cell := range r {
+			if hasControl(cell, false) {
+				r = append([]string(nil), r...)
+				r[c] = sanitize(cell, false)
+			}
+		}
 		if needle != "" && !strings.Contains(strings.ToLower(strings.Join(r, " ")), needle) {
 			continue
 		}

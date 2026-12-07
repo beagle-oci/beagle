@@ -344,8 +344,8 @@ func (s *seeder) run(ctx context.Context) error {
 		return err
 	}
 	var latestChart ocispec.Descriptor
-	for _, v := range []string{"0.1.0", "0.2.0"} {
-		if latestChart, err = pushChart(ctx, chart, v); err != nil {
+	for _, c := range demoCharts {
+		if latestChart, err = pushChart(ctx, chart, c); err != nil {
 			return err
 		}
 	}
@@ -570,13 +570,18 @@ func pushLegacyCosign(ctx context.Context, r *remote.Repository, tag, layerType,
 	return r.Tag(ctx, d, tag)
 }
 
-func pushChart(ctx context.Context, r *remote.Repository, version string) (ocispec.Descriptor, error) {
-	cfg := fmt.Sprintf(`{"name":"demo","version":"%s","apiVersion":"v2","description":"A demo chart"}`, version)
-	config, err := pushBlob(ctx, r, "application/vnd.cncf.helm.config.v1+json", []byte(cfg), "")
+// pushChart pushes a chart like helm push: Chart.yaml as JSON config and
+// the packaged chart as the only layer.
+func pushChart(ctx context.Context, r *remote.Repository, c demoChart) (ocispec.Descriptor, error) {
+	config, err := pushBlob(ctx, r, "application/vnd.cncf.helm.config.v1+json", c.config(), "")
 	if err != nil {
 		return ocispec.Descriptor{}, err
 	}
-	layer, err := pushBlob(ctx, r, "application/vnd.cncf.helm.chart.content.v1.tar+gzip", []byte("not really a chart "+version), "demo-"+version+".tgz")
+	archive, err := c.archive()
+	if err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	layer, err := pushBlob(ctx, r, "application/vnd.cncf.helm.chart.content.v1.tar+gzip", archive, chartName(c))
 	if err != nil {
 		return ocispec.Descriptor{}, err
 	}
@@ -587,5 +592,5 @@ func pushChart(ctx context.Context, r *remote.Repository, version string) (ocisp
 	if err != nil {
 		return ocispec.Descriptor{}, err
 	}
-	return d, r.Tag(ctx, d, version)
+	return d, r.Tag(ctx, d, c.version)
 }

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -396,6 +397,9 @@ func (v *tagsView) loading() bool { return v.busy || v.pending > 0 }
 
 func (v *tagsView) hints() []hint {
 	h := []hint{{"enter", "manifest"}, hintOf(keys.Referrers), hintOf(keys.Raw), hintOf(keys.Sort), v.toggleHint(), hintOf(keys.Copy), hintOf(keys.Mark)}
+	if t, ok := v.list.selected(); ok && t.resolved() && hasContent(t.kind) {
+		h = append(h, hintOf(keys.View))
+	}
 	if m := v.markedTag(); m != nil {
 		h = append(h, hint{"d", "compare with " + m.name})
 	}
@@ -573,6 +577,8 @@ func (v *tagsView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 		return push(newReferrersView(v.repo, t.name, desc))
 	case key.Matches(msg, keys.Raw):
 		return push(newRawManifestView(v.repo, t.name, desc))
+	case key.Matches(msg, keys.View) && desc != nil && hasContent(t.kind):
+		return push(newDocumentView(v.repo, *desc, nil))
 	case key.Matches(msg, keys.Copy):
 		ref := fmt.Sprintf("%s/%s:%s", e.client.Host(), v.repo, t.name)
 		copyToClipboard(ref)
@@ -720,8 +726,39 @@ func (v *tagsView) resolve(e *env, it *tagItem) tea.Cmd {
 		if wantCreated && m != nil {
 			res.created, _ = e.client.Created(ctx, repo, m)
 		}
+		if res.kind == oci.KindHelmChart && m != nil && m.Config != nil && m.Config.Size <= maxChartConfig {
+			if cfg, err := e.client.FetchBlob(ctx, repo, *m.Config, maxChartConfig); err == nil {
+				res.info = cmp.Or(chartInfo(cfg), res.info)
+			}
+		}
 		return res
 	}
+}
+
+// maxChartConfig caps the config of a Helm chart, which repeats Chart.yaml.
+const maxChartConfig = 64 << 10
+
+// chartInfo sums up a chart from its config: app version and description.
+func chartInfo(cfg []byte) string {
+	var c struct {
+		AppVersion  string `json:"appVersion"`
+		Description string `json:"description"`
+		Deprecated  bool   `json:"deprecated"`
+	}
+	if json.Unmarshal(cfg, &c) != nil {
+		return ""
+	}
+	var parts []string
+	if c.Deprecated {
+		parts = append(parts, "deprecated")
+	}
+	if c.AppVersion != "" {
+		parts = append(parts, "app "+c.AppVersion)
+	}
+	if d := strings.Join(strings.Fields(c.Description), " "); d != "" {
+		parts = append(parts, d)
+	}
+	return strings.Join(parts, " · ")
 }
 
 // isDockerHub reports whether beagle talks to Docker Hub, where manifest

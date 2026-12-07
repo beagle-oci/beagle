@@ -80,6 +80,7 @@ internal/content/    parses SBOMs, provenance, scan reports and VEX into tables,
   sbom.go provenance.go vuln.go csaf.go   SPDX/CycloneDX, SLSA v0.2/v1, SARIF/Trivy/cosign vuln/OpenVEX, CSAF 2.0
   cdxvulns.go        CycloneDX vulnerabilities: findings, or VEX statements when analyzed
   vex.go             ApplyVEX: marks findings with the VEX statements that cover them (purl matching)
+  helm.go            packaged Helm charts (gzip magic in Parse): Chart.yaml, values, dependencies, files, README
   testdata/          real-world shaped samples of every format
 internal/compare/    compares two manifests into a content.Document (overview, platforms, layers, config)
 internal/sigverify/  cosign signature verification with sigstore-go (bundles, legacy .sig tags),
@@ -89,6 +90,7 @@ internal/ui/         Bubble Tea UI
   app.go             root model: view stack, command/filter prompt, header, status
   view.go            view interface, shared messages, formatting helpers
   table.go           table widget with per-row styles + filterable list[T]
+  safe.go            sanitize: control characters from registries shown as symbols
   projects.go repos.go tags.go manifest.go referrers.go raw.go contexts.go   the screens
   verify.go          signature verification in the manifest view
   document.go        content viewer (v): a content.Document as summary + table
@@ -235,6 +237,31 @@ install.sh           curl | sh installer for GitHub release binaries
   labels attestation layers with their predicate type annotation
   (`layerTitle`). Content is untrusted: never execute or follow anything in
   it, and keep the parsers tolerant of missing fields.
+- Helm charts: `content.Parse` sniffs gzip and reads the chart archive in
+  memory (`parseHelmChart`), never on disk, with caps on unpacked size,
+  file count and values rows (`maxChartUnpacked`, `maxChartFiles`,
+  `maxValueRows`; variables so tests can lower them). Nothing in a chart is
+  rendered. Tables, in this order: files (`chartFileKind`; first, since they
+  lead into everything else), values (flattened like `helm --set`,
+  descriptions from YAML comments via `yaml.Node`, helm-docs `# --`
+  preferred, commented-out YAML dropped), dependencies (Chart.lock pins),
+  README (wrapped at `readmeWidth`). `Table.Source`/`SourceName` hold the
+  file a table shows; `y` in `documentView` opens it (`newRawTextView`)
+  instead of the binary layer. Rows of the files table keep text files and
+  vendored subcharts in `Row.Content` (caps `maxChartView`, `maxSubchart`,
+  `maxChartKept`); `enter` opens them (`documentView.openFile`: a subchart
+  as a chart view, text in the raw view). `loadDocuments` reads chart layers
+  (`isChartLayer`) besides textual ones; the tag list offers `v` for kinds
+  with content and fills INFO for charts from the config (`chartInfo`).
+- With more than one table, `documentView.summary` starts with a tab row
+  (`tabBar`, labels from `tabLabels`: table items, or document types when
+  the view holds several documents); if it does not fit, the tabs around
+  the current one show, with ‹ › for the rest.
+- Untrusted text: registries control names, annotations, documents and
+  files. `list.refresh` (table cells), `renderSummary` and `formatContent`
+  pass text through `sanitize` (`ui/safe.go`), which shows control
+  characters as symbols. New ways of putting registry content on screen
+  must go through one of them or `sanitize`.
 - VEX on findings: findings rows carry an unexported `*finding` (with purl
   where the report has one) and VEX documents unexported `vexStatement`s
   (vulnerability and aliases, products, status, why, time), filled by every
@@ -305,7 +332,8 @@ install.sh           curl | sh installer for GitHub release binaries
   images to `ocitest` (`signedRegistry`), `document_test.go` SBOMs, reports,
   VEX, a signed provenance and a BuildKit attestation manifest
   (`contentRegistry`), `vex_test.go` an index whose reports have VEX
-  attached in every way (`vexRegistry`). `internal/content` tests parse the
+  attached in every way (`vexRegistry`), `chart_test.go` a packaged chart
+  (`chartRegistry`). `internal/content` tests parse the
   files in `testdata`.
 - Coverage: `make cover` / CI summary. It counts cross-package coverage and
   excludes `ocitest` and `hack/`. Keep it at or above ~90 %; new code comes
