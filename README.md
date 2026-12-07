@@ -33,7 +33,8 @@ legacy cosign tags.
   legacy `.sig` tags) with [sigstore-go](https://github.com/sigstore/sigstore-go) and
   shows who signed and when
 - Content viewer: SBOM packages and licenses, SLSA build provenance, vulnerability
-  findings and VEX statements as filterable tables, also inside signed attestations
+  findings and VEX statements as filterable tables, also inside signed attestations;
+  Helm charts with their values, dependencies, files and README
 - Compare two tags: platforms, layers (with the Dockerfile step that made them), image
   config (env, labels, ports, entrypoint, user), signatures and attachments
 - Push and pull times (**PUSHED**, **PULLED**) where the registry offers them: Harbor and
@@ -336,7 +337,8 @@ vulnerability ID or material of the selected row, and `y` shows the raw JSON.
 A CycloneDX SBOM that also lists vulnerabilities, as `trivy image --format
 cyclonedx` writes it, has two tables: `tab` switches between the packages and
 the findings (or VEX statements, if the vulnerabilities carry an analysis).
-The hint next to `tab` names what comes next.
+A row of tabs above the summary lists the tables, the current one
+highlighted; `tab` goes to the next, `shift+tab` back.
 All VEX formats use the OpenVEX statuses (`affected`, `not_affected`, `fixed`,
 `under_investigation`), so one filter finds a status in each of them.
 
@@ -366,7 +368,34 @@ instead: its layers, with each layer's predicate type in the TITLE column;
 `v` on a layer starts with that one. beagle recognizes documents by their content, not by media or
 predicate types, so CSAF, which has neither, is found in any artifact or
 custom attestation. Other in-toto predicates are shown as a list of keys and
-values. beagle reads documents up to 64 MiB.
+values. beagle reads documents up to 64 MiB. Control characters in what a
+registry serves show up as symbols (`␛`), so no document, file or annotation
+can send escape sequences to your terminal.
+
+### Helm charts
+
+`v` on a chart (in the tag list, the manifest view or the referrer tree)
+reads the packaged chart in memory and shows what `helm show` would, without
+writing it to disk or rendering anything:
+
+- a summary from `Chart.yaml`: version, app version, type, description,
+  Kubernetes version, maintainers, sources and what the chart holds
+  (templates, CRDs, tests, dependencies, vendored subcharts, values schema)
+- the files with what they are (template, helper, CRD, test, subchart, …);
+  `enter` opens a text file (templates, YAML, JSON, Markdown up to 1 MiB)
+  and a vendored subchart as a chart of its own
+- the default values, one row per value, keyed like `helm --set`
+  (`image.tag`, `ingress.hosts[0].host`); the comment above or beside a key
+  is its description, `# -- …` comments (helm-docs) preferred
+- the dependencies with version constraint, the version `Chart.lock` pins,
+  repository and condition (`requirements.yaml` for apiVersion v1 charts)
+- the README
+
+The files come first; `tab` and `shift+tab` step through the rest. `c` copies a path, key,
+repository or line, and `y` shows `Chart.yaml`, `values.yaml` or the README
+as it is. The tag list
+names the app version and description of each chart in the INFO column.
+beagle reads charts up to 64 MiB that unpack to at most 128 MiB.
 
 ### Comparing tags
 
@@ -419,8 +448,8 @@ limit, so signatures are verified when you open a manifest.
 | `enter`          | Open the selected item                              |
 | `r`              | Referrer tree of the selected tag / manifest        |
 | `y`              | Raw manifest JSON                                   |
-| `v`              | View an SBOM, provenance, scan report or VEX        |
-| `tab`            | Next table of a document (packages, findings)       |
+| `v`              | View an SBOM, provenance, scan report, VEX or Helm chart |
+| `tab` / `shift+tab` | Next / previous table of a document (packages, findings) |
 | `space`          | Mark a tag for comparison                           |
 | `d`              | Compare the marked tag with the selected one        |
 | `s`              | Go to the subject of a referrer                     |
@@ -473,7 +502,8 @@ with a key; `make seed` writes its public key to `bin/demo-cosign.pub`. The
 amd64 image of `v1.0.0` also has a Notation signature from a demo CA, whose
 trust store and trust policy go to `bin/demo-notation`. The Trivy scan of
 `v0.9.0` and the SARIF report of the arm64 image of `v1.0.0` come with VEX
-documents that resolve two findings each.
+documents that resolve two findings each. `v` on a tag of `demo/chart` shows
+the chart.
 
 `make seed` also writes `bin/demo-config.yaml` with contexts for the demo,
 which `make run-demo` uses. Its context `demo` expects
@@ -515,7 +545,7 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
 3. Config file with registry contexts like kubeconfig (`:ctx`), per-registry
    settings, signature policies per repository, skins and aliases: done
 4. Compare two tags (layers, config, platforms, signatures): done
-5. Helm chart view (`Chart.yaml`, `values.yaml`, dependencies)
+5. Helm chart view (`Chart.yaml`, `values.yaml`, dependencies): done
 6. Copy ready-to-use commands (`docker pull`, `helm pull oci://…`,
    `cosign verify`, `oras discover`)
 7. Repository listing where `_catalog` is unavailable and more metadata

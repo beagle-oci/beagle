@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
@@ -26,15 +27,21 @@ const maxDocumentSize = 64 << 20
 // document worth viewing with v.
 func hasContent(k oci.Kind) bool {
 	switch k {
-	case oci.KindSBOM, oci.KindAttestation, oci.KindVulnReport, oci.KindVEX:
+	case oci.KindSBOM, oci.KindAttestation, oci.KindVulnReport, oci.KindVEX, oci.KindHelmChart:
 		return true
 	}
 	return false
 }
 
-// documentView shows SBOMs, provenance, vulnerability reports and VEX
-// documents: a summary and a filterable table of packages, materials,
-// findings or statements. tab steps through the tables of a document (an
+// isChartLayer reports whether a layer of m is a packaged Helm chart.
+func isChartLayer(m *oci.Manifest, l ocispec.Descriptor) bool {
+	return strings.Contains(l.MediaType, "helm.chart.content") ||
+		(strings.Contains(m.Config.MediaType, "helm.config") && strings.Contains(l.MediaType, "tar"))
+}
+
+// documentView shows SBOMs, provenance, vulnerability reports, VEX
+// documents and Helm charts: a summary and a filterable table of packages,
+// materials, findings, statements or chart values. tab steps through the tables of a document (an
 // SBOM that also lists vulnerabilities) and on to the next document of the
 // manifest (a cosign .att with provenance and SBOM side by side). The
 // comparison of two manifests is a document too (see newCompareView).
@@ -179,12 +186,24 @@ func (v *documentView) setDocuments(docs []documentPart, start int) {
 
 // nextLabel names what tab shows next: a table of the same document, or
 // the next document.
-func (v *documentView) nextLabel() string {
-	next := v.tables[(v.table+1)%len(v.tables)]
-	if next.doc != v.tables[v.table].doc {
-		return v.docs[next.doc].doc.Type
+func (v *documentView) nextLabel() string { return v.tableLabel(1) }
+
+// tableLabel names the table delta steps away: its item, or the type of
+// the document it belongs to if that is another one.
+func (v *documentView) tableLabel(delta int) string {
+	other := v.tables[(v.table+delta+len(v.tables))%len(v.tables)]
+	if other.doc != v.tables[v.table].doc {
+		return v.docs[other.doc].doc.Type
 	}
-	return v.docs[next.doc].doc.Tables()[next.table].Item
+	return v.docs[other.doc].doc.Tables()[other.table].Item
+}
+
+// step shows the table delta steps away, wrapping around.
+func (v *documentView) step(delta int) {
+	if len(v.tables) > 1 {
+		v.table = (v.table + delta + len(v.tables)) % len(v.tables)
+		v.showTable()
+	}
 }
 
 // showTable puts the current table into the list.
@@ -204,6 +223,24 @@ func (v *documentView) showTable() {
 	}
 	v.list.setItems(rows)
 	v.layout()
+}
+
+// openFile looks into the file a row stands for: a vendored subchart opens
+// as a chart, anything else as text.
+func (v *documentView) openFile(row content.Row) tea.Cmd {
+	name, data := row.Cells[0], row.Content
+	if !content.IsArchive(data) {
+		return push(newRawTextView(name, data))
+	}
+	sub := newTableView(v.repo, "content", name)
+	sub.load = func(context.Context, *env) ([]documentPart, int, error) {
+		doc, err := content.Parse(data)
+		if err != nil {
+			return nil, 0, err
+		}
+		return []documentPart{{doc: doc}}, 0, nil
+	}
+	return push(sub)
 }
 
 // resolved counts the findings of the current table that VEX resolves.
@@ -232,7 +269,9 @@ func (v *documentView) count() int {
 
 func (v *documentView) hints() []hint {
 	h := []hint{{"c", "copy " + copyWhat(v.current().Item)}}
-	if p, ok := v.part(); ok && p.layer.Digest != "" {
+	if t := v.current(); t.Source != nil {
+		h = append(h, hint{"y", "raw " + t.SourceName})
+	} else if p, ok := v.part(); ok && p.layer.Digest != "" && isTextual(p.layer.MediaType) {
 		h = append(h, hintOf(keys.Raw))
 	}
 	h = append(h, hintOf(keys.Reload))
@@ -240,6 +279,8 @@ func (v *documentView) hints() []hint {
 		if s := v.openHint(v.current().Item); s != "" {
 			h = append([]hint{{"enter", s}}, h...)
 		}
+	} else if row, ok := v.list.selected(); ok && row.Content != nil {
+		h = append([]hint{{"enter", "view file"}}, h...)
 	}
 	if n := v.resolved(); n > 0 {
 		desc := fmt.Sprintf("show %d resolved by VEX", n)
@@ -248,7 +289,10 @@ func (v *documentView) hints() []hint {
 		}
 		h = append(h, hint{"a", desc})
 	}
-	if len(v.tables) > 1 {
+	switch {
+	case len(v.tables) > 2:
+		h = append([]hint{{"tab", v.nextLabel()}, {"shift+tab", v.tableLabel(-1)}}, h...)
+	case len(v.tables) > 1:
 		h = append([]hint{{"tab", v.nextLabel()}}, h...)
 	}
 	return h
@@ -265,6 +309,14 @@ func copyWhat(item string) string {
 		return "URI"
 	case "statements":
 		return "vulnerability"
+	case "values":
+		return "key"
+	case "dependencies":
+		return "repository"
+	case "files":
+		return "path"
+	case "README":
+		return "line"
 	case compare.Layers:
 		return "digest"
 	case compare.Platforms:
@@ -309,7 +361,7 @@ func loadDocuments(ctx context.Context, c *oci.Client, repo string, manifest oci
 	var last error
 	for _, l := range m.Layers {
 		selected := layer != nil && l.Digest == layer.Digest
-		if !selected && (!isTextual(l.MediaType) || l.Size > maxDocumentSize) {
+		if !selected && !isChartLayer(m, l) && (!isTextual(l.MediaType) || l.Size > maxDocumentSize) {
 			continue
 		}
 		doc, err := loadLayer(ctx, c, repo, l)
@@ -329,7 +381,7 @@ func loadDocuments(ctx context.Context, c *oci.Client, repo string, manifest oci
 		return docs, start, m, nil
 	}
 	if last == nil || errors.Is(last, content.ErrUnsupported) {
-		return nil, 0, nil, errors.New("no SBOM, provenance, vulnerability report or VEX in this manifest")
+		return nil, 0, nil, errors.New("no SBOM, provenance, vulnerability report, VEX or Helm chart in this manifest")
 	}
 	return nil, 0, nil, last
 }
@@ -354,10 +406,9 @@ func (v *documentView) update(e *env, msg tea.Msg) tea.Cmd {
 	case tea.KeyMsg:
 		switch {
 		case key.Matches(msg, keys.NextTable):
-			if len(v.tables) > 1 {
-				v.table = (v.table + 1) % len(v.tables)
-				v.showTable()
-			}
+			v.step(1)
+		case key.Matches(msg, keys.PrevTable):
+			v.step(-1)
 		case key.Matches(msg, keys.Reload):
 			return v.init(e)
 		case key.Matches(msg, keys.ToggleAll) && v.resolved() > 0:
@@ -367,8 +418,18 @@ func (v *documentView) update(e *env, msg tea.Msg) tea.Cmd {
 			if row, ok := v.list.selected(); ok {
 				return v.open(v.current().Item, row)
 			}
+		case key.Matches(msg, keys.Open):
+			if row, ok := v.list.selected(); ok && row.Content != nil {
+				return v.openFile(row)
+			}
 		case key.Matches(msg, keys.Raw):
+			if t := v.current(); t.Source != nil {
+				return push(newRawTextView(t.SourceName, t.Source))
+			}
 			if p, ok := v.part(); ok && p.layer.Digest != "" {
+				if !isTextual(p.layer.MediaType) {
+					return flash(flashWarn, "The content is binary (%s), not shown", p.layer.MediaType)
+				}
 				return push(newRawBlobView(v.repo, "content", p.layer))
 			}
 			return nil
@@ -402,7 +463,77 @@ func (v *documentView) summary() string {
 		}
 		fields = append(fields, summaryField{label: f.Label, value: value})
 	}
+	if len(v.tables) > 1 {
+		return tabBar(v.tabLabels(), v.table, v.width) + "\n\n" + renderSummary(fields, v.width)
+	}
 	return renderSummary(fields, v.width)
+}
+
+// tabLabels names the tables: by their items, or by the type of their
+// document if the view holds several (with the item if that document has
+// several tables); repeated names get a number.
+func (v *documentView) tabLabels() []string {
+	labels := make([]string, len(v.tables))
+	seen := map[string]int{}
+	for i, t := range v.tables {
+		doc := v.docs[t.doc].doc
+		item := doc.Tables()[t.table].Item
+		l := cmp.Or(item, doc.Type)
+		if len(v.docs) > 1 {
+			l = doc.Type
+			if len(doc.Tables()) > 1 && item != "" {
+				l += " · " + item
+			}
+		}
+		if seen[l]++; seen[l] > 1 {
+			l = fmt.Sprintf("%s %d", l, seen[l])
+		}
+		labels[i] = l
+	}
+	return labels
+}
+
+// tabBar shows all tables as tabs, the current one highlighted. If they do
+// not fit, it shows those around the current one and marks the rest.
+func tabBar(labels []string, current, width int) string {
+	tabs := make([]string, len(labels))
+	for i, l := range labels {
+		tabs[i] = " " + sanitize(l, false) + " "
+	}
+	sep := "│"
+	room := width - 6 // the indent and the markers
+	lo, hi := current, current+1
+	used := lipgloss.Width(tabs[current])
+	for grew := true; grew; {
+		grew = false
+		if hi < len(tabs) && used+1+lipgloss.Width(tabs[hi]) <= room {
+			used += 1 + lipgloss.Width(tabs[hi])
+			hi, grew = hi+1, true
+		}
+		if lo > 0 && used+1+lipgloss.Width(tabs[lo-1]) <= room {
+			used += 1 + lipgloss.Width(tabs[lo-1])
+			lo, grew = lo-1, true
+		}
+	}
+	var b strings.Builder
+	b.WriteString(" ")
+	if lo > 0 {
+		b.WriteString(styleMuted.Render("‹"))
+	}
+	for i := lo; i < hi; i++ {
+		if i > lo {
+			b.WriteString(styleMuted.Render(sep))
+		}
+		if i == current {
+			b.WriteString(styleSelected.Render(tabs[i]))
+		} else {
+			b.WriteString(styleHintDesc.Render(tabs[i]))
+		}
+	}
+	if hi < len(tabs) {
+		b.WriteString(styleMuted.Render("›"))
+	}
+	return b.String()
 }
 
 func (v *documentView) refreshRows() { v.list.refresh() }

@@ -28,6 +28,7 @@ type keyMap struct {
 	Copy      key.Binding
 	View      key.Binding
 	NextTable key.Binding
+	PrevTable key.Binding
 	Mark      key.Binding
 	Compare   key.Binding
 	ToggleAll key.Binding
@@ -58,8 +59,9 @@ var keys = keyMap{
 	Raw:       key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "raw JSON")),
 	Subject:   key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "go to subject")),
 	Copy:      key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "copy reference")),
-	View:      key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "view SBOM/report")),
-	NextTable: key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next table")),
+	View:      key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "view content (SBOM, report, chart)")),
+	NextTable: key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next table (shift+tab: previous)")),
+	PrevTable: key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "previous table")),
 	Mark:      key.NewBinding(key.WithKeys(" "), key.WithHelp("space", "mark tag")),
 	Compare:   key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "compare with mark")),
 	ToggleAll: key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "show/hide sha256-* tags, resolved findings")),

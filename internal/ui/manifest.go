@@ -289,7 +289,7 @@ func renderSummary(fields []summaryField, width int) string {
 		if f.style != nil {
 			style = *f.style
 		}
-		line := " " + styleLabel.Render(fmt.Sprintf("%-15s", label)) + style.Render(f.value)
+		line := " " + styleLabel.Render(fmt.Sprintf("%-15s", sanitize(label, false))) + style.Render(sanitize(f.value, false))
 		if width > 0 {
 			line = ansi.Truncate(line, width, "…")
 		}
