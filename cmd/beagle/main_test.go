@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/beagle-oci/beagle/internal/config"
+	"github.com/beagle-oci/beagle/internal/ghcr"
 	"github.com/beagle-oci/beagle/internal/oci"
 	"github.com/beagle-oci/beagle/internal/oci/ocitest"
 	"github.com/beagle-oci/beagle/internal/sigverify/sigtest"
@@ -24,6 +25,8 @@ import (
 func isolate(t *testing.T) {
 	t.Helper()
 	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
 	isolateConfig(t)
 }
 
@@ -136,15 +139,74 @@ func TestSelectProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := selectProvider(hub, nil); p == nil || p.Name() != "docker-hub" {
+	if p := selectProvider(hub, nil, nil); p == nil || p.Name() != "docker-hub" {
 		t.Fatalf("docker.io should use the Docker Hub API, got %v", p)
 	}
 	other, err := oci.New("ghcr.io", oci.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := selectProvider(other, nil); p != nil {
-		t.Fatalf("ghcr.io has no provider yet, got %s", p.Name())
+	if p := selectProvider(other, nil, ghcr.New(nil, "", "")); p != nil {
+		t.Fatalf("ghcr.io without a token has no provider, got %s", p.Name())
+	}
+	if p := selectProvider(other, nil, ghcr.New(nil, "ghp_x", "GH_TOKEN")); p == nil || p.Name() != "GitHub" {
+		t.Fatalf("ghcr.io with a token should use the GitHub API, got %v", p)
+	}
+}
+
+// TestSetupGHCR runs against a registry and GitHub API that stand in for
+// ghcr.io and api.github.com.
+func TestSetupGHCR(t *testing.T) {
+	isolate(t)
+	r := ocitest.New()
+	ocitest.Seed(r)
+	host := r.Start(t)
+	g := &ocitest.GitHub{Registry: r, Token: "ghp_docker", Login: "andreas", Orgs: []string{"demo"}}
+	api := g.Start(t)
+	oldHost, oldAPI := ghcrHost, githubAPI
+	ghcrHost, githubAPI = host, api
+	t.Cleanup(func() { ghcrHost, githubAPI = oldHost, oldAPI })
+
+	// Without a token: the namespace view explains how to get one.
+	opts, _, _, err := runSetup(t, host+"/Demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.Namespace != "demo" || opts.Repository != "" || opts.Lister == nil || opts.Metadata != nil || opts.Harbor != nil {
+		t.Fatalf("owner without token: %+v", opts)
+	}
+	if _, status := opts.Lister.About(); status != "no token, packages not listed" {
+		t.Errorf("status %q", status)
+	}
+
+	// The token of docker login ghcr.io.
+	dir := t.TempDir()
+	auth := base64.StdEncoding.EncodeToString([]byte("andreas:ghp_docker"))
+	cfg := fmt.Sprintf(`{"auths":{%q:{"auth":%q}}}`, host, auth)
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DOCKER_CONFIG", dir)
+	opts, _, _, err = runSetup(t, host+"/demo/app:v1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.Namespace != "" || opts.Repository != "demo/app" || opts.Reference != "v1.0.0" || opts.Metadata == nil || opts.Metadata.Name() != "GitHub" {
+		t.Fatalf("repository with token: %+v", opts)
+	}
+	if _, status := opts.Lister.About(); status != "packages API (token from docker login)" {
+		t.Errorf("status %q", status)
+	}
+	repos, err := opts.Lister.Repositories(context.Background(), "demo")
+	if err != nil || len(repos) != 2 {
+		t.Fatalf("repositories: %+v, %v", repos, err)
+	}
+
+	// Other registries have no GitHub API, and one path segment names a
+	// repository there.
+	ghcrHost = "ghcr.example"
+	if opts, _, _, err = runSetup(t, host+"/demo"); err != nil || opts.Lister != nil || opts.Repository != "demo" {
+		t.Fatalf("other registry: %+v, %v", opts, err)
 	}
 }
 

@@ -62,11 +62,12 @@ listens there and answers with `403 Forbidden`.
 .github/ISSUE_TEMPLATE/ bug and feature forms; blank issues off, questions go to Discussions
 .github/pull_request_template.md
 CONTRIBUTING.md      contributor guide; keep it in sync with the rules in this file
-cmd/beagle/          CLI entry point: flags + config contexts → settings, connect (ping, Harbor, verifier), start TUI
+cmd/beagle/          CLI entry point: flags + config contexts → settings, connect (ping, Harbor, GHCR, verifier), start TUI
 internal/config/     config file (YAML): contexts, signature policies, aliases, skin; target and pattern parsing
-internal/meta/       vendor tag metadata types + Provider interface (push/pull, scans)
+internal/meta/       vendor tag metadata types + Provider interface (push/pull, scans), Lister (repositories by namespace)
 internal/harbor/     Harbor v2.0 API client (detection, projects, repositories, artifacts), stdlib only
 internal/dockerhub/  Docker Hub tags API client (push/pull times), stdlib only
+internal/ghcr/       GitHub packages API client for ghcr.io (packages of an owner, push times), stdlib only
 internal/oci/        registry access (wraps oras-go v2), no UI code
   client.go          Client: repositories, tags, resolve, manifests, blobs, referrers
   manifest.go        Manifest parsing (OCI + Docker media types)
@@ -74,7 +75,7 @@ internal/oci/        registry access (wraps oras-go v2), no UI code
   subjecttag.go      cosign legacy tags and referrers tag schema (sha256-<hex>[.sig])
   tree.go            ReferrerTree: recursive referrers + cosign tags + index platforms
   details.go         Attachments (signature formats and refs, attached kinds) and Created (build time)
-  ocitest/           in-memory registry (+ fake Harbor API) and fixtures for tests
+  ocitest/           in-memory registry (+ fake Harbor, Docker Hub and GitHub APIs) and fixtures for tests
 internal/content/    parses SBOMs, provenance, scan reports and VEX into tables, no UI code
   content.go         Document model (fields + tables), Parse (unwraps bundles, DSSE, in-toto statements), generic predicates
   sbom.go provenance.go vuln.go csaf.go   SPDX/CycloneDX, SLSA v0.2/v1, SARIF/Trivy/cosign vuln/OpenVEX, CSAF 2.0
@@ -135,6 +136,21 @@ install.sh           curl | sh installer for GitHub release binaries
   `docker.io` and reads website URLs (`hubWebPath`: `_/nginx`,
   `r/ns/name`, `layers/...`), so everything after it sees `docker.io`;
   `oci.New` maps that to `registry-1.docker.io`.
+- GHCR: `cmd/beagle` gives ghcr.io a `ghcr.Client` (`newGitHub`), which is
+  both the `meta.Provider` (PUSHED from the package versions) and a
+  `meta.Lister`: the root view is then `newNamespaceView` (a `reposView` with
+  `listed`), for the owner of the repository, the `Namespace` (`ghcr.io/<owner>`
+  has no repository, `connect` turns it into one) or the token's user.
+  `:repos <owner>` pushes another one. The packages API wants a token even
+  for public packages: `ghcr.FindToken` takes the password of docker login
+  ghcr.io, else GH_TOKEN / GITHUB_TOKEN. The token goes to the API base URL
+  only (own `http.Client`, pagination links checked) and never into errors.
+  Without a token there is no Provider and the Lister returns `ErrNoToken`
+  (wraps `meta.ErrNoCredentials`; the view shows its lines instead of a
+  flash). Organizations and users have separate paths (`isOrg`, cached), and
+  a user's private package versions are only under /user (`isSelf`).
+  Package names with slashes go escaped (`tools%2Fcli`). `ParseTarget` reads
+  GitHub package page URLs (`githubWebPath`) as ghcr.io references.
 - Credentials come from the Docker config / credential helpers
   (`credentials.NewStoreFromDocker`). Never log or display credentials.
 - Harbor: `cmd/beagle` calls `harbor.Detect` (GET /api/v2.0/systeminfo). If it
@@ -145,7 +161,7 @@ install.sh           curl | sh installer for GitHub release binaries
   `--no-harbor` disables all of this.
 - Tag list: generic columns (SIGNED, ATTACHED, CREATED) come from
   `oci.Attachments`/`oci.Created` and work on every registry. Vendor columns
-  (PUSHED, PULLED, VULNS) come from a `meta.Provider` (Harbor, Docker Hub),
+  (PUSHED, PULLED, VULNS) come from a `meta.Provider` (Harbor, Docker Hub, GHCR),
   chosen in `cmd/beagle`; `setColumns` picks columns from its `Capabilities`.
   New vendors: implement `meta.Provider` in its own stdlib-only package, wire
   it in `cmd/beagle/main.go`, add a fake in `ocitest`.
@@ -317,7 +333,8 @@ install.sh           curl | sh installer for GitHub release binaries
   `ReferrersAPI`, `ReferrersDisabledStatus` and `Catalog` to cover registry
   variants, and set `Harbor` for the fake Harbor API (private projects,
   proxy cache projects, basic auth, pagination, artifacts with push/pull
-  times, accessories and scans). `ocitest.Hub` fakes the Docker Hub tags API.
+  times, accessories and scans). `ocitest.Hub` fakes the Docker Hub tags API,
+  `ocitest.GitHub` the GitHub packages API over a `Registry`.
 - UI tests (`internal/ui/app_test.go`) drive the real `App` through a harness
   that executes commands synchronously and asserts on the rendered screen.
   Set `BEAGLE_SNAPSHOT_DIR=/some/dir` to dump colored screens (`*.ansi`).

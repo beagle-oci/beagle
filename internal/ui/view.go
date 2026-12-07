@@ -55,6 +55,8 @@ type env struct {
 	harbor *harbor.Client
 	// meta provides vendor tag metadata (push/pull times, scans). Optional.
 	meta meta.Provider
+	// lister lists the repositories of a namespace (GHCR). Optional.
+	lister meta.Lister
 	// verifier verifies cosign signatures. Optional.
 	verifier *sigverify.Verifier
 }

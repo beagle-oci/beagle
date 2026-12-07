@@ -6,6 +6,7 @@ package meta
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -81,4 +82,34 @@ type Provider interface {
 	Capabilities() Capabilities
 	// Tags returns metadata keyed by tag name. Missing tags are fine.
 	Tags(ctx context.Context, repo string) (map[string]TagInfo, error)
+}
+
+// Repository is a repository as a vendor API lists it.
+type Repository struct {
+	// Name is the repository path in the registry, e.g. "my-org/app".
+	Name string
+	// Visibility is "public", "private" or "internal", empty if unknown.
+	Visibility string
+	// Versions counts the manifests stored, -1 if unknown.
+	Versions int
+	Updated  time.Time
+	// Source names the source code repository linked to it, e.g.
+	// "my-org/app" on GitHub.
+	Source string
+}
+
+// ErrNoCredentials means that an API needs credentials beagle did not find.
+// Errors that wrap it explain how to provide them, one sentence per line.
+var ErrNoCredentials = errors.New("no credentials")
+
+// Lister lists the repositories of a namespace (an organization or a user)
+// through a vendor API, for registries without a catalog API (GHCR).
+type Lister interface {
+	// About names the API and says how beagle uses it, for the header,
+	// e.g. "GitHub", "packages API (token from docker login)".
+	About() (name, status string)
+	// DefaultNamespace is the namespace to start in when none is given: the
+	// user the credentials belong to.
+	DefaultNamespace(ctx context.Context) (string, error)
+	Repositories(ctx context.Context, namespace string) ([]Repository, error)
 }

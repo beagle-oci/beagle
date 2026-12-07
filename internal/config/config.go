@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -319,15 +320,60 @@ func hubWebPath(path string) string {
 	return path
 }
 
+// githubWebPath turns the path of a GitHub package page into a ghcr.io
+// repository reference: orgs/acme/packages/container/package/app (or
+// users/...), the version page orgs/acme/packages/container/app/123 and
+// acme/repo/pkgs/container/app, with a ?tag= query as the tag. Nested
+// names come escaped (tools%2Fcli). The package list of an organization
+// or user (orgs/acme/packages, acme?tab=packages) names the namespace. ok is
+// false for other GitHub pages.
+func githubWebPath(path string) (ref string, ok bool) {
+	path, _, _ = strings.Cut(path, "#")
+	path, rawQuery, _ := strings.Cut(path, "?")
+	query, _ := url.ParseQuery(rawQuery)
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	account := len(parts) >= 2 && (parts[0] == "orgs" || parts[0] == "users")
+	var owner, name string
+	switch {
+	case account && len(parts) >= 6 && parts[2] == "packages" && parts[3] == "container" && parts[4] == "package":
+		owner, name = parts[1], parts[5]
+	case account && len(parts) >= 5 && parts[2] == "packages" && parts[3] == "container":
+		owner, name = parts[1], parts[4]
+	case !account && len(parts) >= 5 && parts[2] == "pkgs" && parts[3] == "container":
+		owner, name = parts[0], parts[4]
+	case account && len(parts) == 3 && parts[2] == "packages":
+		return strings.ToLower(parts[1]), true
+	case len(parts) == 1 && parts[0] != "" && query.Get("tab") == "packages":
+		return strings.ToLower(parts[0]), true
+	default:
+		return "", false
+	}
+	name, err := url.PathUnescape(name)
+	if err != nil || name == "" {
+		return "", false
+	}
+	ref = strings.ToLower(owner) + "/" + name
+	if tag := query.Get("tag"); tag != "" {
+		ref += ":" + tag
+	}
+	return ref, true
+}
+
 // ParseTarget splits "host/repo:tag" or "host/repo@digest" into its parts.
 // The repository and reference are optional. Docker Hub goes by docker.io
 // under any of its names, and a URL of its website (hub.docker.com/_/nginx)
-// names the repository it shows.
+// names the repository it shows. A GitHub package page names a ghcr.io
+// repository, the package list of an organization or user its namespace.
 func ParseTarget(s string) (host, repo, ref string) {
 	s = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(s), "https://"), "http://")
 	host, rest, _ := strings.Cut(strings.TrimSuffix(s, "/"), "/")
 	if strings.EqualFold(host, "hub.docker.com") {
 		rest = hubWebPath(rest)
+	}
+	if strings.EqualFold(host, "github.com") || strings.EqualFold(host, "www.github.com") {
+		if path, ok := githubWebPath(rest); ok {
+			host, rest = "ghcr.io", path
+		}
 	}
 	host = canonicalHost(host)
 	if rest == "" {
