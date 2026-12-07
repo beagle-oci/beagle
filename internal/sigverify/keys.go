@@ -12,7 +12,9 @@ import (
 // Key is a trusted public key for key-signed signatures.
 type Key struct {
 	// Name identifies the key in results, e.g. its file name.
-	Name     string
+	Name string
+	// Path is the file the key was read from, if any, for cosign --key.
+	Path     string
 	verifier signature.Verifier
 }
 
@@ -23,7 +25,9 @@ func LoadKey(path string) (Key, error) {
 	if err != nil {
 		return Key{}, err
 	}
-	return ParseKey(filepath.Base(path), data)
+	k, err := ParseKey(filepath.Base(path), data)
+	k.Path = path
+	return k, err
 }
 
 // ParseKey parses a PEM public key (ECDSA, Ed25519 or RSA).

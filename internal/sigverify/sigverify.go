@@ -148,7 +148,9 @@ const errorRetry = time.Minute
 // Verifier checks signatures against Sigstore trusted material. It is safe
 // for concurrent use and loads the trusted material on first use.
 type Verifier struct {
-	source     string
+	source string
+	// rootPath is the trusted_root.json given, for cosign --trusted-root.
+	rootPath   string
 	load       func() (root.TrustedMaterial, error)
 	now        func() time.Time
 	keys       []Key
@@ -185,6 +187,8 @@ func WithoutTlogForKeys() Option {
 type Identity struct {
 	id   verify.CertificateIdentity
 	desc string
+	// flags are the cosign verify flags for the identity.
+	flags []string
 }
 
 // NewIdentity matches the certificate subject (an email address or URI)
@@ -205,7 +209,16 @@ func NewIdentity(subject, subjectRegexp, issuer, issuerRegexp string) (Identity,
 	} else {
 		desc += " (~" + issuerRegexp + ")"
 	}
-	return Identity{id: id, desc: desc}, nil
+	var flags []string
+	for _, f := range [][2]string{
+		{"--certificate-identity", subject}, {"--certificate-identity-regexp", subjectRegexp},
+		{"--certificate-oidc-issuer", issuer}, {"--certificate-oidc-issuer-regexp", issuerRegexp},
+	} {
+		if f[1] != "" {
+			flags = append(flags, f[0], f[1])
+		}
+	}
+	return Identity{id: id, desc: desc, flags: flags}, nil
 }
 
 // String describes the identity; "~" marks regular expressions.
@@ -256,6 +269,10 @@ func NewFromFile(path string, opts ...Option) (*Verifier, error) {
 	}
 	v := New(tr, opts...)
 	v.source = filepath.Base(path)
+	v.rootPath = path
+	for _, p := range v.policies {
+		p.verifier.rootPath = path
+	}
 	return v, nil
 }
 

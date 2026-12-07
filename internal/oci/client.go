@@ -62,6 +62,7 @@ type Client struct {
 	host       string
 	apiHost    string
 	plainHTTP  bool
+	insecure   bool
 	authSource string
 	registry   *remote.Registry
 	httpClient *http.Client
@@ -130,6 +131,7 @@ func New(host string, opts Options) (*Client, error) {
 		host:       host,
 		apiHost:    apiHost,
 		plainHTTP:  opts.PlainHTTP,
+		insecure:   opts.Insecure,
 		authSource: authSource,
 		registry:   reg,
 		httpClient: httpClient,
@@ -143,6 +145,9 @@ func (c *Client) Host() string { return c.host }
 
 // PlainHTTP reports whether the client talks plain HTTP.
 func (c *Client) PlainHTTP() bool { return c.plainHTTP }
+
+// Insecure reports whether the client skips TLS certificate verification.
+func (c *Client) Insecure() bool { return c.insecure }
 
 // AuthSource describes where credentials come from, e.g. "docker credentials".
 func (c *Client) AuthSource() string { return c.authSource }

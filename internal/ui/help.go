@@ -24,7 +24,7 @@ func helpSections() []helpSection {
 	return []helpSection{
 		{"GENERAL", b(keys.Command, keys.Filter, keys.Help, keys.Back, keys.Quit, keys.ForceQuit, keys.Reload, keys.Time)},
 		{"NAVIGATION", b(keys.Up, keys.Down, keys.PageUp, keys.PageDown, keys.Top, keys.Bottom, keys.Left, keys.Right)},
-		{"RESOURCE", b(keys.Open, keys.Referrers, keys.Raw, keys.View, keys.NextTable, keys.Mark, keys.Compare, keys.Subject, keys.Copy, keys.ToggleAll, keys.Sort)},
+		{"RESOURCE", append(append(b(keys.Open, keys.Referrers, keys.Raw, keys.View, keys.NextTable, keys.Mark, keys.Compare, keys.Subject), copyHint()), b(keys.ToggleAll, keys.Sort)...)},
 		{"COMMANDS", []hint{
 			{":repos", "back to the start view"},
 			{":projects", "Harbor projects"},

@@ -396,7 +396,7 @@ func (v *tagsView) count() int    { return v.list.count() }
 func (v *tagsView) loading() bool { return v.busy || v.pending > 0 }
 
 func (v *tagsView) hints() []hint {
-	h := []hint{{"enter", "manifest"}, hintOf(keys.Referrers), hintOf(keys.Raw), hintOf(keys.Sort), v.toggleHint(), hintOf(keys.Copy), hintOf(keys.Mark)}
+	h := []hint{{"enter", "manifest"}, hintOf(keys.Referrers), hintOf(keys.Raw), hintOf(keys.Sort), v.toggleHint(), copyHint(), hintOf(keys.Mark)}
 	if t, ok := v.list.selected(); ok && t.resolved() && hasContent(t.kind) {
 		h = append(h, hintOf(keys.View))
 	}
@@ -583,6 +583,8 @@ func (v *tagsView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 		ref := fmt.Sprintf("%s/%s:%s", e.client.Host(), v.repo, t.name)
 		copyToClipboard(ref)
 		return flash(flashInfo, "Copied %s", ref)
+	case key.Matches(msg, keys.Commands):
+		return push(newCommandsView(v.repo, t.name, desc, ""))
 	case key.Matches(msg, keys.Mark):
 		was := t.marked
 		for _, it := range v.all {

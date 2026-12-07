@@ -37,6 +37,9 @@ legacy cosign tags.
   Helm charts with their values, dependencies, files and README
 - Compare two tags: platforms, layers (with the Dockerfile step that made them), image
   config (env, labels, ports, entrypoint, user), signatures and attachments
+- Copy ready-made commands for what you selected: `docker pull`, `helm pull` and
+  `helm install`, `cosign verify` with the signer and keys beagle checks,
+  `notation verify`, `oras pull` and `oras discover`, `crane manifest`
 - Push and pull times (**PUSHED**, **PULLED**) where the registry offers them: Harbor and
   Docker Hub; Harbor additionally shows the vulnerability scan summary (**VULNS**)
 - Details are loaded only for the tags you look at, so large repositories stay fast
@@ -416,6 +419,32 @@ filters for what changed. An image compared with an index counts as its
 platform, so `v0.9.0` (an image) and `v1.0.0` (an index) compare platform by
 platform.
 
+### Copying commands
+
+beagle only reads. To act on what you see, press `C` on a tag, a manifest or a
+node of the referrer tree: beagle lists commands for other tools and shows the
+selected one in full below the list. `enter` copies it and goes back, `c`
+copies it and stays.
+
+| Selection | Commands |
+| --------- | -------- |
+| Image or index | `docker pull` by tag and by digest, `cosign verify`, `notation verify`, `cosign tree`, `oras discover` |
+| Helm chart, by tag | `helm pull`, `helm show values` and `helm install` with `oci://…` and `--version`, `cosign verify`, `notation verify`, `cosign tree`, `oras discover` |
+| Signature, attestation, SBOM, scan report, VEX | `oras pull` to download it; for a cosign attestation `cosign verify-attestation --type <predicate>`, for a signature `cosign verify` or `notation verify`, both on the manifest it is attached to |
+| Any manifest | `crane manifest` |
+
+`cosign verify` checks like beagle: with each public key you gave (one command
+per key, cosign takes one at a time) and keyless with the expected signer
+(`--certificate-identity`, `--certificate-oidc-issuer` or their `-regexp`
+forms), or any signer if you set none. A `--sigstore-root` is passed on as
+`--trusted-root`, and `--insecure-ignore-tlog` as itself. Commands name the
+manifest by digest, so they act on exactly what you selected even if the tag
+moves on. For a registry over plain HTTP or with an untrusted certificate each
+tool gets its flag for that (`--allow-http-registry`, `--plain-http`,
+`--insecure`, …). Helm commands name Docker Hub `registry-1.docker.io`, and
+a tag like `1.2.3_build.4` becomes `--version 1.2.3+build.4`, since helm
+stores the `+` of a version as `_`.
+
 ### Harbor
 
 beagle detects Harbor automatically and starts in a project list instead of
@@ -454,6 +483,7 @@ limit, so signatures are verified when you open a manifest.
 | `d`              | Compare the marked tag with the selected one        |
 | `s`              | Go to the subject of a referrer                     |
 | `c`              | Copy the reference to the clipboard (OSC 52)        |
+| `C`              | Pick a ready-made command (`docker pull`, `helm install`, `cosign verify`, …) and copy it |
 | `a`              | Show/hide `sha256-*` tags (hidden at first), or findings resolved by VEX |
 | `o`              | Sort tags: registry order / version / newest / name |
 | `t`              | Show times as timestamps / age                      |
@@ -547,7 +577,7 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
 4. Compare two tags (layers, config, platforms, signatures): done
 5. Helm chart view (`Chart.yaml`, `values.yaml`, dependencies): done
 6. Copy ready-to-use commands (`docker pull`, `helm pull oci://…`,
-   `cosign verify`, `oras discover`)
+   `cosign verify`, `oras discover`): done
 7. Repository listing where `_catalog` is unavailable and more metadata
    providers (GHCR, ECR, ACR, Quay, GitLab), Harbor labels
 8. Layer file browser
