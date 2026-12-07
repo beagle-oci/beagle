@@ -96,6 +96,7 @@ internal/ui/         Bubble Tea UI
   document.go        content viewer (v): a content.Document as summary + table
   vex.go             finds the VEX attached to a report's subject and applies it (content.ApplyVEX)
   compare.go         compare view (space + d, :diff): loads both sides, renders via documentView
+  commands.go        commands view (C): ready-made docker/helm/cosign/notation/oras/crane lines to copy
   layout.go help.go styles.go keys.go
 hack/seed/           dev tool that pushes demo content to a registry
 hack/demo-gif.sh     records docs/demo.gif from docs/demo.tape (vhs) against a fresh seeded registry
@@ -253,6 +254,20 @@ install.sh           curl | sh installer for GitHub release binaries
   as a chart view, text in the raw view). `loadDocuments` reads chart layers
   (`isChartLayer`) besides textual ones; the tag list offers `v` for kinds
   with content and fills INFO for charts from the config (`chartInfo`).
+- Copying commands (`C` in the tag list, manifest view and referrer tree):
+  `commandsView` fetches the manifest, builds a `commandTarget` (kind,
+  subject via `documentSubject` or the tree parent, cosign predicate types
+  without `cosign/sign`, Notation or not) and lists `commandTarget.commands`.
+  Commands always name the manifest by digest (`docker pull` and helm also by
+  tag). Transport flags per tool come from `transportFlags` (plain HTTP:
+  `Client.PlainHTTP`, untrusted TLS: `Client.Insecure`); words are quoted
+  with `shellQuote`. `cosign verify` flags come from
+  `sigverify.Verifier.CosignChecks(repo)`, which mirrors the verifier
+  (repository policy, key paths from `LoadKey`, identity flags kept by
+  `NewIdentity`, `--trusted-root` from `NewFromFile`,
+  `--insecure-ignore-tlog`); keep it in step when verification options
+  change. beagle never runs these commands. `c` and `C` share one line in the
+  header and the help (`copyHint`), which have no room for another.
 - With more than one table, `documentView.summary` starts with a tab row
   (`tabBar`, labels from `tabLabels`: table items, or document types when
   the view holds several documents); if it does not fit, the tabs around

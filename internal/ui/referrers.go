@@ -202,7 +202,7 @@ func (v *referrersView) count() int {
 func (v *referrersView) refreshRows() { v.list.refresh() }
 
 func (v *referrersView) hints() []hint {
-	return []hint{{"enter", "manifest"}, hintOf(keys.View), hintOf(keys.Raw), hintOf(keys.Copy), hintOf(keys.Reload)}
+	return []hint{{"enter", "manifest"}, hintOf(keys.View), hintOf(keys.Raw), copyHint(), hintOf(keys.Reload)}
 }
 
 func (v *referrersView) setSize(w, h int) {
@@ -304,6 +304,23 @@ func (v *referrersView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 		ref := fmt.Sprintf("%s/%s@%s", e.client.Host(), v.repo, d.Digest)
 		copyToClipboard(ref)
 		return flash(flashInfo, "Copied %s", ref)
+	case key.Matches(msg, keys.Commands):
+		if d.Digest == "" {
+			return nil
+		}
+		// The tag the tree was opened by, or the cosign tag of a node.
+		ref := d.Digest.String()
+		switch {
+		case sel.Node == v.tree && tagOf(v.reference) != "":
+			ref = v.reference
+		case sel.Node.Source == oci.SourceCosignTag && sel.Node.Label != "":
+			ref = sel.Node.Label
+		}
+		var about digest.Digest
+		if a := ancestors(v.tree, sel.Node); len(a) > 0 {
+			about = a[0]
+		}
+		return push(newCommandsView(v.repo, ref, &d, about))
 	default:
 		v.list.update(msg)
 	}

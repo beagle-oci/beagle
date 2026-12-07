@@ -80,7 +80,7 @@ func (v *manifestView) subject() string { return refString(v.repo, v.reference) 
 func (v *manifestView) count() int      { return v.list.count() }
 
 func (v *manifestView) hints() []hint {
-	h := []hint{{"enter", "open"}, hintOf(keys.Referrers), hintOf(keys.Raw), hintOf(keys.Copy)}
+	h := []hint{{"enter", "open"}, hintOf(keys.Referrers), hintOf(keys.Raw), copyHint()}
 	if hasContent(v.kind) {
 		h = append(h, hintOf(keys.View))
 	}
@@ -203,6 +203,9 @@ func (v *manifestView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 		ref := fmt.Sprintf("%s/%s@%s", e.client.Host(), v.repo, v.manifest.Descriptor.Digest)
 		copyToClipboard(ref)
 		return flash(flashInfo, "Copied %s", ref)
+	case key.Matches(msg, keys.Commands):
+		about, _ := documentSubject(v.manifest, v.reference)
+		return push(newCommandsView(v.repo, v.reference, v.desc, about))
 	case key.Matches(msg, keys.Open):
 		sel, ok := v.list.selected()
 		if !ok {

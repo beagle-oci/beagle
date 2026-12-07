@@ -92,7 +92,7 @@ func (v *manifestView) startVerify(e *env) tea.Cmd {
 		}
 	case oci.KindSignature, oci.KindAttestation:
 		subject, ok := signatureSubject(m, v.reference)
-		notation := m.EffectiveArtifactType() == "application/vnd.cncf.notary.signature"
+		notation := isNotationSignature(m)
 		if !ok || (!notation && !hasCosignLayer(m)) {
 			return nil
 		}

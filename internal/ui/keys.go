@@ -26,6 +26,7 @@ type keyMap struct {
 	Raw       key.Binding
 	Subject   key.Binding
 	Copy      key.Binding
+	Commands  key.Binding
 	View      key.Binding
 	NextTable key.Binding
 	PrevTable key.Binding
@@ -59,6 +60,7 @@ var keys = keyMap{
 	Raw:       key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "raw JSON")),
 	Subject:   key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "go to subject")),
 	Copy:      key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "copy reference")),
+	Commands:  key.NewBinding(key.WithKeys("C"), key.WithHelp("C", "copy a command")),
 	View:      key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "view content (SBOM, report, chart)")),
 	NextTable: key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next table (shift+tab: previous)")),
 	PrevTable: key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "previous table")),
@@ -72,6 +74,12 @@ var keys = keyMap{
 type hint struct {
 	key  string
 	desc string
+}
+
+// copyHint shows c and C together; the header and the help have no room
+// for one more line.
+func copyHint() hint {
+	return hint{keys.Copy.Help().Key + "/" + keys.Commands.Help().Key, "copy reference / a command"}
 }
 
 func hintOf(b key.Binding) hint {
