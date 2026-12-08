@@ -333,6 +333,8 @@ Press `v` on an SBOM, attestation, vulnerability report or VEX document (in
 the referrer tree, or in the manifest view of such an artifact) to see it as a
 table with a summary on top. `/` filters the rows, `c` copies the package URL,
 vulnerability ID or material of the selected row, and `y` shows the raw JSON.
+beagle reads the document, not the media type, so it also opens the SBOMs
+Harbor's scanner attaches (`application/vnd.goharbor.harbor.sbom.v1`).
 
 | Content | Formats | Shows |
 | ------- | ------- | ----- |

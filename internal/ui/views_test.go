@@ -280,7 +280,8 @@ func TestFormatHelpers(t *testing.T) {
 	if got := annotationTime(""); got != "" {
 		t.Errorf("missing time = %q", got)
 	}
-	if !isTextual("application/spdx+json") || isTextual("application/vnd.oci.image.layer.v1.tar+gzip") || isTextual("application/octet-stream") {
+	if !isTextual("application/spdx+json") || !isTextual("application/vnd.goharbor.harbor.sbom.v1") ||
+		isTextual("application/vnd.oci.image.layer.v1.tar+gzip") || isTextual("application/octet-stream") {
 		t.Error("isTextual misclassifies media types")
 	}
 }

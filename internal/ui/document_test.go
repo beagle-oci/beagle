@@ -117,6 +117,43 @@ func TestDocumentViewSBOM(t *testing.T) {
 	h.expect("raw", "spdxVersion", "SPDX-2.3")
 }
 
+// TestHarborSBOM opens an SBOM the way Harbor's scanner attaches it: the
+// config and the layer both of type application/vnd.goharbor.harbor.sbom.v1,
+// no artifactType, the SPDX document as the uncompressed layer.
+func TestHarborSBOM(t *testing.T) {
+	const harborSBOM = "application/vnd.goharbor.harbor.sbom.v1"
+	r := ocitest.New()
+	cfg := r.PushBlob(contentRepo, ocispec.MediaTypeImageConfig, []byte(`{"architecture":"amd64","os":"linux"}`))
+	layer := r.PushBlob(contentRepo, ocispec.MediaTypeImageLayerGzip, []byte("app"))
+	img := ocispec.Manifest{MediaType: ocispec.MediaTypeImageManifest, Config: cfg, Layers: []ocispec.Descriptor{layer}}
+	img.SchemaVersion = 2
+	app := r.PushManifest(contentRepo, "v1", ocispec.MediaTypeImageManifest, img)
+	sbomCfg := r.PushBlob(contentRepo, harborSBOM, []byte(`{"architecture":"","created":"0001-01-01T00:00:00Z","history":[{"created":"0001-01-01T00:00:00Z","author":"harbor","created_by":"harbor"}],"os":"","rootfs":{"type":"layers","diff_ids":[]},"config":{}}`))
+	sbomLayer := r.PushBlob(contentRepo, harborSBOM, []byte(testdata(t, "spdx.json")))
+	sbom := ocispec.Manifest{
+		MediaType: ocispec.MediaTypeImageManifest, Config: sbomCfg, Layers: []ocispec.Descriptor{sbomLayer},
+		Subject:     &ocispec.Descriptor{MediaType: app.MediaType, Digest: app.Digest, Size: app.Size},
+		Annotations: map[string]string{"created-by": "Harbor", "org.opencontainers.artifact.description": "SPDX JSON SBOM"},
+	}
+	sbom.SchemaVersion = 2
+	r.PushManifest(contentRepo, "", ocispec.MediaTypeImageManifest, sbom)
+
+	h := newHarness(t, r, Options{Repository: contentRepo, Reference: "v1"})
+	h.expect("manifest", "manifest(")
+	openReferrer(h, "goharbor")
+	h.key("v")
+	h.expect("sbom", "packages(content/app@", "SBOM (SPDX 2.3)", "busybox", "1.36.1-r29")
+	h.key("y")
+	h.expect("raw", "spdxVersion", "SPDX-2.3")
+
+	// The layer opens as text from the manifest too.
+	h.key("esc", "esc", "enter")
+	h.expect("sbom manifest", "manifest(", harborSBOM)
+	h.filter("layer")
+	h.key("enter")
+	h.expect("layer", "spdxVersion")
+}
+
 func TestDocumentViewReportsAndProvenance(t *testing.T) {
 	r := contentRegistry(t)
 	for _, c := range []struct {
