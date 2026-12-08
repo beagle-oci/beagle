@@ -226,7 +226,9 @@ func (v *manifestView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 }
 
 // isTextual reports whether a blob of this media type is worth showing in
-// the raw viewer.
+// the raw viewer. SBOMs, attestations, reports and VEX documents are text
+// even when their media type does not say so, like Harbor's SBOM
+// (application/vnd.goharbor.harbor.sbom.v1).
 func isTextual(mediaType string) bool {
 	mt := strings.ToLower(mediaType)
 	if strings.Contains(mt, "tar") || strings.Contains(mt, "gzip") || strings.Contains(mt, "zstd") {
@@ -236,6 +238,10 @@ func isTextual(mediaType string) bool {
 		if strings.Contains(mt, s) {
 			return true
 		}
+	}
+	switch oci.ClassifyMediaType(mt) {
+	case oci.KindSBOM, oci.KindAttestation, oci.KindVulnReport, oci.KindVEX:
+		return true
 	}
 	return false
 }
