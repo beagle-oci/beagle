@@ -410,6 +410,10 @@ func TestHostHelpers(t *testing.T) {
 	if got := hub.NormalizeRepository("bitnami/nginx"); got != "bitnami/nginx" {
 		t.Errorf("NormalizeRepository(bitnami/nginx) = %q", got)
 	}
+	// Starting without a repository must not open "library/".
+	if got := hub.NormalizeRepository(""); got != "" {
+		t.Errorf("NormalizeRepository(\"\") = %q", got)
+	}
 }
 
 func TestAttachmentsAndCreated(t *testing.T) {

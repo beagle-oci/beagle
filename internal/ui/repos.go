@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,14 +25,16 @@ type repoItem struct {
 	artifacts int64
 	pulls     int64
 	updated   time.Time
-	// visibility and source come from a Lister (GHCR).
-	visibility string
-	source     string
+	// The others come from a Lister (GHCR, Docker Hub).
+	visibility  string
+	stars       int
+	source      string
+	description string
 }
 
 // reposView lists repositories: from the registry catalog, on Harbor from
-// the repositories API of one project, or from a Lister (GHCR) those of a
-// namespace.
+// the repositories API of one project, or from a Lister (GHCR, Docker Hub)
+// those of a namespace.
 type reposView struct {
 	baseView
 	project string
@@ -73,22 +76,71 @@ func newProjectReposView(project string) *reposView {
 }
 
 // newNamespaceView lists the repositories of a namespace via the Lister (on
-// GHCR the packages of a user or organization), or of the user of the
-// credentials if namespace is empty.
+// GHCR the packages of a user or organization), or the default namespace of
+// the Lister if namespace is empty. Columns follow what the API tells.
 func newNamespaceView(namespace string) *reposView {
 	return &reposView{
 		listed:    true,
 		namespace: strings.ToLower(strings.Trim(namespace, "/")),
-		list: newList(
-			[]column{{title: "NAME", flex: 1}, {title: "VISIBILITY", max: 10}, {title: "VERSIONS", max: 8, right: true}, {title: "UPDATED", max: 19}, {title: "SOURCE", max: 40}},
-			func(r repoItem) []string {
-				versions := "-"
-				if r.artifacts >= 0 {
-					versions = fmt.Sprint(r.artifacts)
-				}
-				return []string{r.name, cmp.Or(r.visibility, "-"), versions, formatTime(r.updated, "-"), cmp.Or(r.source, "-")}
-			}, nil),
+		list: newList([]column{{title: "NAME", flex: 1}},
+			func(r repoItem) []string { return []string{r.name} }, nil),
 	}
+}
+
+// namespaceColumn is a column of the namespace view, shown if any
+// repository has a value for it.
+type namespaceColumn struct {
+	column
+	has   func(repoItem) bool
+	value func(repoItem) string
+}
+
+var namespaceColumns = []namespaceColumn{
+	{column{title: "NAME", flex: 1}, func(repoItem) bool { return true }, func(r repoItem) string { return r.name }},
+	{column{title: "VISIBILITY", max: 10}, func(r repoItem) bool { return r.visibility != "" }, func(r repoItem) string { return cmp.Or(r.visibility, "-") }},
+	{column{title: "VERSIONS", max: 8, right: true}, func(r repoItem) bool { return r.artifacts > 0 }, func(r repoItem) string { return fmt.Sprint(r.artifacts) }},
+	{column{title: "PULLS", max: 7, right: true}, func(r repoItem) bool { return r.pulls > 0 }, func(r repoItem) string { return humanCount(r.pulls) }},
+	{column{title: "STARS", max: 6, right: true}, func(r repoItem) bool { return r.stars > 0 }, func(r repoItem) string { return humanCount(int64(r.stars)) }},
+	{column{title: "UPDATED", max: 19}, func(r repoItem) bool { return !r.updated.IsZero() }, func(r repoItem) string { return formatTime(r.updated, "-") }},
+	{column{title: "SOURCE", max: 40}, func(r repoItem) bool { return r.source != "" }, func(r repoItem) string { return cmp.Or(r.source, "-") }},
+	{column{title: "DESCRIPTION", flex: 2}, func(r repoItem) bool { return r.description != "" }, func(r repoItem) string { return r.description }},
+}
+
+// setNamespaceColumns picks the columns the repositories have values for.
+func (v *reposView) setNamespaceColumns(repos []repoItem) {
+	var cols []namespaceColumn
+	for _, c := range namespaceColumns {
+		if slices.ContainsFunc(repos, c.has) {
+			cols = append(cols, c)
+		}
+	}
+	if len(cols) == 0 {
+		cols = namespaceColumns[:1]
+	}
+	v.list.cols = make([]column, len(cols))
+	for i, c := range cols {
+		v.list.cols[i] = c.column
+	}
+	v.list.row = func(r repoItem) []string {
+		out := make([]string, len(cols))
+		for i, c := range cols {
+			out[i] = c.value(r)
+		}
+		return out
+	}
+}
+
+// humanCount shortens large counts: 1234 → 1.2k, 7123456789 → 7.1B.
+func humanCount(n int64) string {
+	switch {
+	case n >= 1e9:
+		return fmt.Sprintf("%.1fB", float64(n)/1e9)
+	case n >= 1e6:
+		return fmt.Sprintf("%.1fM", float64(n)/1e6)
+	case n >= 1e3:
+		return fmt.Sprintf("%.1fk", float64(n)/1e3)
+	}
+	return fmt.Sprint(n)
 }
 
 func (v *reposView) crumb() string   { return "repositories" }
@@ -142,7 +194,10 @@ func (v *reposView) init(e *env) tea.Cmd {
 			}
 			msg.err = err
 			for _, r := range repos {
-				msg.repos = append(msg.repos, repoItem{name: r.Name, artifacts: int64(r.Versions), updated: r.Updated, visibility: r.Visibility, source: r.Source})
+				msg.repos = append(msg.repos, repoItem{
+					name: r.Name, artifacts: int64(r.Versions), pulls: r.Pulls, stars: r.Stars, updated: r.Updated,
+					visibility: r.Visibility, source: r.Source, description: r.Description,
+				})
 			}
 			return msg
 		}
@@ -169,6 +224,12 @@ func (v *reposView) update(e *env, msg tea.Msg) tea.Cmd {
 		v.busy = false
 		v.namespace = msg.namespace
 		v.unavailable = errors.Is(msg.err, oci.ErrCatalogUnavailable)
+		if errors.Is(msg.err, meta.ErrIncomplete) {
+			// Show what came, and say why the rest is missing.
+			v.setNamespaceColumns(msg.repos)
+			v.list.setItems(msg.repos)
+			return flash(flashWarn, "%v", msg.err)
+		}
 		if msg.err != nil && !v.unavailable {
 			v.err = msg.err
 			if errors.Is(msg.err, meta.ErrNoCredentials) {
@@ -176,6 +237,9 @@ func (v *reposView) update(e *env, msg tea.Msg) tea.Cmd {
 				return nil
 			}
 			return flashErr(msg.err)
+		}
+		if v.listed {
+			v.setNamespaceColumns(msg.repos)
 		}
 		v.list.setItems(msg.repos)
 	case tea.KeyMsg:

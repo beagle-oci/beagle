@@ -12,9 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+
 	"github.com/beagle-oci/beagle/internal/config"
+	"github.com/beagle-oci/beagle/internal/dockerhub"
 	"github.com/beagle-oci/beagle/internal/ghcr"
-	"github.com/beagle-oci/beagle/internal/oci"
 	"github.com/beagle-oci/beagle/internal/oci/ocitest"
 	"github.com/beagle-oci/beagle/internal/sigverify/sigtest"
 	"github.com/beagle-oci/beagle/internal/ui"
@@ -134,23 +136,78 @@ func TestSetupErrors(t *testing.T) {
 }
 
 func TestSelectProvider(t *testing.T) {
-	isolate(t)
-	hub, err := oci.New("docker.io", oci.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p := selectProvider(hub, nil, nil); p == nil || p.Name() != "docker-hub" {
+	if p := selectProvider(nil, nil, dockerhub.New(nil)); p == nil || p.Name() != "docker-hub" {
 		t.Fatalf("docker.io should use the Docker Hub API, got %v", p)
 	}
-	other, err := oci.New("ghcr.io", oci.Options{})
+	if p := selectProvider(nil, ghcr.New(nil, "", ""), nil); p != nil {
+		t.Fatalf("ghcr.io without a token has no provider, got %s", p.Name())
+	}
+	if p := selectProvider(nil, ghcr.New(nil, "ghp_x", "GH_TOKEN"), nil); p == nil || p.Name() != "GitHub" {
+		t.Fatalf("ghcr.io with a token should use the GitHub API, got %v", p)
+	}
+	if p := selectProvider(nil, nil, nil); p != nil {
+		t.Fatalf("no vendor API, got %s", p.Name())
+	}
+}
+
+// TestSetupDockerHub runs against a registry and Docker Hub API that stand
+// in for docker.io and hub.docker.com.
+func TestSetupDockerHub(t *testing.T) {
+	isolate(t)
+	r := ocitest.New()
+	m := ocispec.Manifest{MediaType: ocispec.MediaTypeImageManifest}
+	m.SchemaVersion = 2
+	for _, repo := range []string{"library/nginx", "bitnami/redis", "andreas/tool"} {
+		r.PushManifest(repo, "latest", ocispec.MediaTypeImageManifest, m)
+	}
+	host := r.Start(t)
+	hub := &ocitest.Hub{Registry: r, Username: "andreas", Secret: "dckr_pat_x", Private: []string{"andreas/tool"}}
+	api := hub.Start(t)
+	oldHost, oldAPI := dockerHubHost, dockerHubAPI
+	dockerHubHost, dockerHubAPI = host, api
+	t.Cleanup(func() { dockerHubHost, dockerHubAPI = oldHost, oldAPI })
+
+	for target, want := range map[string][2]string{
+		host + "/nginx":         {"", "nginx"},         // an official image
+		host + "/Bitnami":       {"bitnami", ""},       // a namespace
+		host + "/bitnami/":      {"bitnami", ""},       // named as one
+		host + "/nginx/":        {"nginx", ""},         // even if an image has its name
+		host + "/bitnami/redis": {"", "bitnami/redis"}, // a repository
+		host + "/nothing:1.0":   {"", "nothing"},       // with a tag, a repository
+	} {
+		opts, _, _, err := runSetup(t, target)
+		if err != nil {
+			t.Fatalf("%s: %v", target, err)
+		}
+		if opts.Namespace != want[0] || opts.Repository != want[1] || opts.Lister == nil || opts.Metadata == nil || opts.Metadata.Name() != "docker-hub" || opts.Harbor != nil {
+			t.Errorf("%s: namespace %q, repository %q, %+v", target, opts.Namespace, opts.Repository, opts)
+		}
+	}
+
+	// Signed in with the credentials of docker login.
+	dir := t.TempDir()
+	auth := base64.StdEncoding.EncodeToString([]byte("andreas:dckr_pat_x"))
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(fmt.Sprintf(`{"auths":{%q:{"auth":%q}}}`, host, auth)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DOCKER_CONFIG", dir)
+	opts, _, _, err := runSetup(t, host)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := selectProvider(other, nil, ghcr.New(nil, "", "")); p != nil {
-		t.Fatalf("ghcr.io without a token has no provider, got %s", p.Name())
+	ns, _ := opts.Lister.DefaultNamespace(context.Background())
+	repos, err := opts.Lister.Repositories(context.Background(), ns)
+	if ns != "andreas" || err != nil || len(repos) != 1 || repos[0].Visibility != "private" {
+		t.Fatalf("own namespace %q: %+v, %v", ns, repos, err)
 	}
-	if p := selectProvider(other, nil, ghcr.New(nil, "ghp_x", "GH_TOKEN")); p == nil || p.Name() != "GitHub" {
-		t.Fatalf("ghcr.io with a token should use the GitHub API, got %v", p)
+	if _, status := opts.Lister.About(); status != "API signed in (docker login)" {
+		t.Errorf("status %q", status)
+	}
+
+	// Elsewhere a namespace is a repository path.
+	dockerHubHost = "docker.example"
+	if opts, _, _, err := runSetup(t, host+"/bitnami/"); err != nil || opts.Repository != "bitnami" || opts.Namespace != "" || opts.Lister != nil {
+		t.Fatalf("other registry: %+v, %v", opts, err)
 	}
 }
 

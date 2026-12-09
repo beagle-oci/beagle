@@ -365,9 +365,10 @@ func (c *Client) repository(name string) (*remote.Repository, error) {
 }
 
 // NormalizeRepository applies Docker Hub's implicit "library/" namespace.
+// No name stays no name.
 func (c *Client) NormalizeRepository(name string) string {
 	name = strings.Trim(name, "/")
-	if c.apiHost == dockerHubAPIHost && !strings.Contains(name, "/") {
+	if name != "" && c.apiHost == dockerHubAPIHost && !strings.Contains(name, "/") {
 		return "library/" + name
 	}
 	return name

@@ -518,7 +518,8 @@ func (v *tagsView) update(e *env, msg tea.Msg) tea.Cmd {
 			return nil
 		}
 		v.pending--
-		if msg.err != nil {
+		incomplete := errors.Is(msg.err, meta.ErrIncomplete)
+		if msg.err != nil && !incomplete {
 			return flash(flashWarn, "%s metadata unavailable: %v", v.provider, msg.err)
 		}
 		for _, it := range v.all {
@@ -527,6 +528,9 @@ func (v *tagsView) update(e *env, msg tea.Msg) tea.Cmd {
 			}
 		}
 		v.list.refresh()
+		if incomplete {
+			return flash(flashWarn, "%v", msg.err)
+		}
 	case tea.KeyMsg:
 		return v.handleKey(e, msg)
 	}

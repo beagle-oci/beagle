@@ -298,7 +298,7 @@ func canonicalHost(host string) string {
 // reference: _/nginx (official images), r/bitnami/redis, both with /tags
 // and a query, and layers/library/nginx/1.27/images/sha256-<hex> (one
 // platform image). A user or organization page (u/bitnami, orgs/bitnami)
-// names no repository. Other paths stay as they are.
+// names its namespace (bitnami/). Other paths stay as they are.
 func hubWebPath(path string) string {
 	path, _, _ = strings.Cut(path, "?")
 	path, _, _ = strings.Cut(path, "#")
@@ -308,6 +308,8 @@ func hubWebPath(path string) string {
 		return "library/" + parts[1]
 	case parts[0] == "r" && len(parts) >= 3:
 		return parts[1] + "/" + parts[2]
+	case (parts[0] == "u" || parts[0] == "orgs") && len(parts) >= 2 && parts[1] != "":
+		return parts[1] + "/"
 	case parts[0] == "u" || parts[0] == "orgs":
 		return ""
 	case parts[0] == "layers" && len(parts) >= 4:
@@ -325,8 +327,8 @@ func hubWebPath(path string) string {
 // users/...), the version page orgs/acme/packages/container/app/123 and
 // acme/repo/pkgs/container/app, with a ?tag= query as the tag. Nested
 // names come escaped (tools%2Fcli). The package list of an organization
-// or user (orgs/acme/packages, acme?tab=packages) names the namespace. ok is
-// false for other GitHub pages.
+// or user (orgs/acme/packages, acme?tab=packages) names the namespace
+// (acme/). ok is false for other GitHub pages.
 func githubWebPath(path string) (ref string, ok bool) {
 	path, _, _ = strings.Cut(path, "#")
 	path, rawQuery, _ := strings.Cut(path, "?")
@@ -342,9 +344,9 @@ func githubWebPath(path string) (ref string, ok bool) {
 	case !account && len(parts) >= 5 && parts[2] == "pkgs" && parts[3] == "container":
 		owner, name = parts[0], parts[4]
 	case account && len(parts) == 3 && parts[2] == "packages":
-		return strings.ToLower(parts[1]), true
+		return strings.ToLower(parts[1]) + "/", true
 	case len(parts) == 1 && parts[0] != "" && query.Get("tab") == "packages":
-		return strings.ToLower(parts[0]), true
+		return strings.ToLower(parts[0]) + "/", true
 	default:
 		return "", false
 	}
@@ -360,13 +362,16 @@ func githubWebPath(path string) (ref string, ok bool) {
 }
 
 // ParseTarget splits "host/repo:tag" or "host/repo@digest" into its parts.
-// The repository and reference are optional. Docker Hub goes by docker.io
-// under any of its names, and a URL of its website (hub.docker.com/_/nginx)
-// names the repository it shows. A GitHub package page names a ghcr.io
-// repository, the package list of an organization or user its namespace.
+// The repository and reference are optional. A repository of one segment
+// with a slash after it (docker.io/bitnami/) names a namespace, a user or
+// organization whose repositories to list; repo keeps the slash. Docker Hub
+// goes by docker.io under any of its names, and a URL of its website
+// (hub.docker.com/_/nginx, hub.docker.com/u/bitnami) names the repository or
+// namespace it shows. A GitHub package page names a ghcr.io repository, the
+// package list of an organization or user its namespace.
 func ParseTarget(s string) (host, repo, ref string) {
 	s = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(s), "https://"), "http://")
-	host, rest, _ := strings.Cut(strings.TrimSuffix(s, "/"), "/")
+	host, rest, _ := strings.Cut(s, "/")
 	if strings.EqualFold(host, "hub.docker.com") {
 		rest = hubWebPath(rest)
 	}
@@ -374,6 +379,11 @@ func ParseTarget(s string) (host, repo, ref string) {
 		if path, ok := githubWebPath(rest); ok {
 			host, rest = "ghcr.io", path
 		}
+	}
+	namespace := strings.HasSuffix(rest, "/")
+	rest = strings.TrimRight(rest, "/")
+	if namespace && rest != "" && !strings.ContainsAny(rest, "/@:") {
+		rest += "/"
 	}
 	host = canonicalHost(host)
 	if rest == "" {

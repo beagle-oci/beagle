@@ -90,20 +90,30 @@ type Repository struct {
 	Name string
 	// Visibility is "public", "private" or "internal", empty if unknown.
 	Visibility string
-	// Versions counts the manifests stored, -1 if unknown.
+	// Versions counts the manifests stored, Pulls the pulls and Stars the
+	// stars; zero if unknown.
 	Versions int
+	Pulls    int64
+	Stars    int
 	Updated  time.Time
 	// Source names the source code repository linked to it, e.g.
 	// "my-org/app" on GitHub.
-	Source string
+	Source      string
+	Description string
 }
+
+// ErrIncomplete marks results an API cut short, such as Docker Hub's
+// pagination limit for anonymous users. They come with what was read; the
+// error says why the rest is missing.
+var ErrIncomplete = errors.New("list incomplete")
 
 // ErrNoCredentials means that an API needs credentials beagle did not find.
 // Errors that wrap it explain how to provide them, one sentence per line.
 var ErrNoCredentials = errors.New("no credentials")
 
 // Lister lists the repositories of a namespace (an organization or a user)
-// through a vendor API, for registries without a catalog API (GHCR).
+// through a vendor API, for registries without a catalog API (GHCR, Docker
+// Hub).
 type Lister interface {
 	// About names the API and says how beagle uses it, for the header,
 	// e.g. "GitHub", "packages API (token from docker login)".

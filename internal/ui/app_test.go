@@ -502,6 +502,74 @@ func TestTagColumnsDockerHub(t *testing.T) {
 	}
 }
 
+// TestDockerHubNamespace lists the repositories of a Docker Hub namespace.
+func TestDockerHubNamespace(t *testing.T) {
+	r := ocitest.New()
+	m := ocispec.Manifest{MediaType: ocispec.MediaTypeImageManifest}
+	m.SchemaVersion = 2
+	for _, repo := range []string{"bitnami/redis", "bitnami/nginx", "library/nginx"} {
+		r.PushManifest(repo, "latest", ocispec.MediaTypeImageManifest, m)
+	}
+	hub := &ocitest.Hub{
+		Registry:     r,
+		Descriptions: map[string]string{"bitnami/redis": "Bitnami container image for Redis"},
+		Pulls:        map[string]int64{"bitnami/redis": 1_234_567_890, "bitnami/nginx": 45_600},
+		Stars:        map[string]int{"bitnami/redis": 321},
+	}
+	hc := dockerhub.New(nil)
+	hc.BaseURL = hub.Start(t)
+
+	h := newHarness(t, r, Options{Lister: hc, Metadata: hc, Namespace: "bitnami"})
+	s := h.expect("namespace", "repositories(bitnami)[2]", "NAME", "VISIBILITY", "PULLS", "STARS", "UPDATED", "DESCRIPTION",
+		"Bitnami container image for Redis", "Docker Hub:", "API anonymous (public repositories)")
+	if r := row(t, s, "│ bitnami/redis "); !strings.Contains(r, "1.2B") || !strings.Contains(r, "321") || !strings.Contains(r, "public") {
+		t.Errorf("redis row %q", r)
+	}
+	if strings.Contains(s, "VERSIONS") || strings.Contains(s, "SOURCE") {
+		t.Errorf("columns without values:\n%s", s)
+	}
+	h.filter("redis")
+	h.key("enter")
+	h.expect("tags", "tags(bitnami/redis · docker-hub)[1]", "PUSHED", "PULLED")
+
+	// Without a namespace: the Docker Official Images.
+	h = newHarness(t, r, Options{Lister: hc, Metadata: hc})
+	h.expect("official", "repositories(library)[1]", "library/nginx")
+}
+
+// TestDockerHubAnonymousLimit shows the pages Docker Hub gives anonymous
+// users and says why the rest is missing.
+func TestDockerHubAnonymousLimit(t *testing.T) {
+	r := ocitest.New()
+	m := ocispec.Manifest{MediaType: ocispec.MediaTypeImageManifest}
+	m.SchemaVersion = 2
+	for _, ref := range []string{"bitnami/nginx:1", "bitnami/redis:7.2", "bitnami/redis:7.4"} {
+		repo, tag, _ := strings.Cut(ref, ":")
+		r.PushManifest(repo, tag, ocispec.MediaTypeImageManifest, m)
+	}
+	hub := &ocitest.Hub{Registry: r, PageSize: 1, AnonymousPages: 1}
+	hc := dockerhub.New(nil)
+	hc.BaseURL = hub.Start(t)
+
+	h := newHarness(t, r, Options{Lister: hc, Metadata: hc, Namespace: "bitnami"})
+	h.expect("first page", "repositories(bitnami)[1]", "bitnami/nginx",
+		"list incomplete: Docker Hub shows anonymous users only the first 1 repositories, docker login to see all")
+
+	h = newHarness(t, r, Options{Lister: hc, Metadata: hc, Repository: "bitnami/redis"})
+	s := h.expect("tags", "tags(bitnami/redis · docker-hub)[2]", "PUSHED", "only the first 1 tags")
+	if strings.Contains(s, "metadata unavailable") {
+		t.Fatalf("an incomplete list is no failure:\n%s", s)
+	}
+}
+
+func TestHumanCount(t *testing.T) {
+	for n, want := range map[int64]string{0: "0", 999: "999", 1000: "1.0k", 45_600: "45.6k", 2_500_000: "2.5M", 7_123_456_789: "7.1B"} {
+		if got := humanCount(n); got != want {
+			t.Errorf("humanCount(%d) = %s, want %s", n, got, want)
+		}
+	}
+}
+
 func TestHorizontalScroll(t *testing.T) {
 	r := newHarborRegistry()
 	r.Harbor.Vulns = map[string]map[string]int{"demo/app": {"Critical": 1}}

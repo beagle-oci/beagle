@@ -38,8 +38,9 @@ Usage:
   beagle [flags]                      (the current-context of the config file)
 
 On Harbor, beagle lists projects via the Harbor API (no admin rights needed).
-On GHCR, it lists the packages of a user or organization via the GitHub API,
-with the token of docker login ghcr.io or GH_TOKEN / GITHUB_TOKEN.
+On GHCR and Docker Hub, it lists the repositories of a user or organization
+via their APIs (GHCR needs a token: docker login ghcr.io, GH_TOKEN or
+GITHUB_TOKEN).
 
 Contexts in the config file (~/.config/beagle/config.yaml, $BEAGLE_CONFIG or
 --config) store registries with their settings; flags override them. A
@@ -48,6 +49,7 @@ registry given as argument takes the settings of the first context for it.
 Examples:
   beagle ghcr.io/oras-project/oras
   beagle ghcr.io/oras-project
+  beagle docker.io/bitnami
   beagle localhost:5050
   beagle --insecure harbor.example.com/library/nginx:1.27
   beagle --context prod library/nginx
@@ -366,16 +368,39 @@ func connect(ctx context.Context, s settings) (ui.Options, error) {
 	if err != nil {
 		return ui.Options{}, err
 	}
-	var gh *ghcr.Client
+	// docker.io/bitnami/ names a namespace (see ParseTarget).
 	namespace := ""
-	if client.Host() == ghcrHost {
+	ns, explicit := strings.CutSuffix(repo, "/")
+	if explicit {
+		namespace, repo = ns, ""
+	}
+	single := repo != "" && ref == "" && !strings.Contains(repo, "/")
+	var gh *ghcr.Client
+	var hub *dockerhub.Client
+	switch client.Host() {
+	case ghcrHost:
 		gh = newGitHub(ctx, client)
 		// GHCR keeps packages under their owner: ghcr.io/<owner> names a
 		// user or organization, not a repository.
-		if repo != "" && ref == "" && !strings.Contains(repo, "/") {
-			namespace, repo = strings.ToLower(repo), ""
+		if single {
+			namespace, repo = repo, ""
+		}
+	case dockerHubHost:
+		hub = newDockerHub(ctx, client)
+		// docker.io/nginx is the official image library/nginx, like for
+		// docker pull; a name that is none names a namespace instead.
+		if single {
+			if ok, err := hub.Exists(ctx, dockerhub.Official+"/"+repo); err == nil && !ok {
+				namespace, repo = repo, ""
+			}
+		}
+	default:
+		// Elsewhere a namespace is just a repository path.
+		if explicit {
+			repo, namespace = namespace, ""
 		}
 	}
+	namespace = strings.ToLower(namespace)
 	if err := client.Ping(ctx, repo); err != nil {
 		if oci.IsUnauthorized(err) {
 			return ui.Options{}, fmt.Errorf("%s requires authentication, run 'docker login %s' (or 'oras login') first: %w", host, host, err)
@@ -384,13 +409,13 @@ func connect(ctx context.Context, s settings) (ui.Options, error) {
 	}
 
 	var hc *harbor.Client
-	if !s.noHarbor && gh == nil {
+	if !s.noHarbor && gh == nil && hub == nil {
 		hc = detectHarbor(ctx, client)
 	}
 	opts := ui.Options{
 		Client:     client,
 		Harbor:     hc,
-		Metadata:   selectProvider(client, hc, gh),
+		Metadata:   selectProvider(hc, gh, hub),
 		Verifier:   verifier,
 		Version:    version,
 		Repository: repo,
@@ -398,18 +423,40 @@ func connect(ctx context.Context, s settings) (ui.Options, error) {
 		Namespace:  namespace,
 		Context:    s.context,
 	}
-	if gh != nil {
+	switch {
+	case gh != nil:
 		opts.Lister = gh
+	case hub != nil:
+		opts.Lister = hub
 	}
 	return opts, nil
 }
 
-// ghcrHost and githubAPI are GHCR and the GitHub API it is described by;
-// tests point them at fakes.
+// ghcrHost and dockerHubHost are GHCR and Docker Hub, githubAPI and
+// dockerHubAPI the APIs that describe them; tests point them at fakes.
 var (
-	ghcrHost  = ghcr.Host
-	githubAPI = ghcr.DefaultBaseURL
+	ghcrHost      = ghcr.Host
+	githubAPI     = ghcr.DefaultBaseURL
+	dockerHubHost = "docker.io"
+	dockerHubAPI  = dockerhub.DefaultBaseURL
 )
+
+// newDockerHub returns a Docker Hub API client that signs in with the
+// credentials of docker login, if any, to show private repositories.
+func newDockerHub(ctx context.Context, client *oci.Client) *dockerhub.Client {
+	httpClient := client.HTTPClient()
+	if client.Insecure() {
+		// The credentials go to hub.docker.com with TLS verified.
+		httpClient = &http.Client{}
+	}
+	hub := dockerhub.New(httpClient)
+	hub.BaseURL = dockerHubAPI
+	hub.UserAgent = "beagle/" + version
+	if cred, err := client.Credential(ctx); err == nil && cred.Username != "" && cred.Password != "" {
+		hub.SetCredentials(cred.Username, cred.Password)
+	}
+	return hub
+}
 
 // newGitHub returns a client of GitHub's packages API for GHCR with the
 // token of docker login ghcr.io, or of GH_TOKEN or GITHUB_TOKEN. Without a
@@ -555,15 +602,13 @@ func describeVerification(c *config.Context) string {
 
 // selectProvider picks the vendor API that adds push/pull times and scan
 // results to the tag list, or nil for registries without one.
-func selectProvider(client *oci.Client, hc *harbor.Client, gh *ghcr.Client) meta.Provider {
+func selectProvider(hc *harbor.Client, gh *ghcr.Client, hub *dockerhub.Client) meta.Provider {
 	switch {
 	case hc != nil:
 		return hc
 	case gh != nil && gh.HasToken():
 		return gh
-	case client.Host() == "docker.io":
-		hub := dockerhub.New(client.HTTPClient())
-		hub.UserAgent = "beagle/" + version
+	case hub != nil:
 		return hub
 	}
 	return nil
