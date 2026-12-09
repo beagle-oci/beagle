@@ -26,7 +26,7 @@ func helpSections() []helpSection {
 		{"NAVIGATION", b(keys.Up, keys.Down, keys.PageUp, keys.PageDown, keys.Top, keys.Bottom, keys.Left, keys.Right)},
 		{"RESOURCE", append(append(b(keys.Open, keys.Referrers, keys.Raw, keys.View, keys.NextTable, keys.Mark, keys.Compare, keys.Subject), copyHint()), b(keys.ToggleAll, keys.Sort)...)},
 		{"COMMANDS", []hint{
-			{":repos [owner]", "start view, or a GHCR owner"},
+			{":repos [namespace]", "start view, or a namespace"},
 			{":projects", "Harbor projects"},
 			{":project <name>", "repositories of a Harbor project"},
 			{":repo <name>", "open a repository"},

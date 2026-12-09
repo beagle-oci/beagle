@@ -48,6 +48,8 @@ legacy cosign tags.
   pull counts, public/private, proxy cache projects), no admin rights needed
 - GHCR support: browse the packages of a GitHub user or organization (visibility,
   versions, source repository) via GitHub's packages API; GitHub package URLs work too
+- Docker Hub support: browse the repositories of a user or organization (pulls, stars,
+  description), the Docker Official Images or your own after `docker login`
 - Uses your Docker credentials (`docker login`, `oras login`, credential helpers)
 - k9s-style navigation: `:` commands, `/` filter, breadcrumbs, `esc` to go back
 - Contexts in a config file like kubeconfig (`:ctx`), with signature policies per
@@ -152,6 +154,7 @@ beagle                                    # the current-context of the config fi
 
 beagle ghcr.io/oras-project/oras          # start in the tag list of a repository
 beagle docker.io/library/nginx            # Docker Hub (a hub.docker.com URL works too)
+beagle docker.io/bitnami                  # Docker Hub: the repositories of a namespace
 beagle ghcr.io/oras-project               # GHCR: the packages of a user or organization
 beagle harbor.example.com                 # Harbor: start in the project list
 beagle localhost:5050/demo/app:v1.0.0     # open a manifest directly
@@ -176,8 +179,10 @@ beagle --context prod library/nginx       # a repository in the registry of a co
 | `--version`    | Print the version                                     |
 
 Many registries (Docker Hub, GHCR, …) do not expose the catalog API. In that
-case start beagle with a repository or use `:repo <name>`. On GHCR beagle
-lists the packages of a user or organization instead, see [GHCR](#ghcr).
+case start beagle with a repository or use `:repo <name>`. On Docker Hub and
+GHCR beagle lists the repositories of a user or organization (a namespace)
+instead, see [Docker Hub](#docker-hub) and [GHCR](#ghcr). A namespace with a
+slash after it, like `docker.io/bitnami/`, is always taken as one.
 
 ### Config file and contexts
 
@@ -469,12 +474,27 @@ URLs of the website you copy from the browser: `hub.docker.com/_/nginx`,
 `hub.docker.com/r/bitnami/redis/tags` or the page of one platform image
 under `hub.docker.com/layers/...`.
 
-Docker Hub has no catalog: start with a repository, or use `:repo` from the
-hint screen. Public repositories work anonymously; after `docker login`
-beagle uses your account, which raises the pull rate limit and shows your
-private repositories. The tag list shows `PUSHED` and `PULLED` from Docker
-Hub's API and sends only HEAD requests, which do not count against the rate
-limit, so signatures are verified when you open a manifest.
+Docker Hub has no catalog, but its API lists the repositories of a user or
+organization: `beagle docker.io/bitnami`, a link like `hub.docker.com/u/bitnami`
+or `hub.docker.com/orgs/bitnami`, and `:repos <namespace>` inside beagle. A
+single name stays an official image when there is one (`docker.io/nginx` is
+`library/nginx`, like for `docker pull`); `docker.io/ubuntu/` with a slash
+names the namespace instead. The list shows visibility, pulls, stars, the
+last update and the description; `beagle docker.io` starts in your own
+namespace after `docker login`, else in the Docker Official Images
+(`library`). With a repository, `esc` leads to the list of its namespace.
+
+Public repositories work anonymously; after `docker login` beagle uses your
+account, which raises the pull rate limit and shows your private
+repositories. Anonymous users also get only the first pages of long lists
+(the repositories of `bitnami`, the tags of a busy repository): beagle shows
+those and says so in the status line. For the API, beagle trades the credentials for a short-lived
+token at `hub.docker.com` (personal access tokens and passwords work, and so
+does the access token Docker's own sign-in stores); if that fails, the
+header says so and the API is used anonymously. The tag list shows `PUSHED`
+and `PULLED` from Docker Hub's API and sends only HEAD requests, which do
+not count against the rate limit, so signatures are verified when you open
+a manifest.
 
 ### GHCR
 
@@ -527,7 +547,7 @@ for them.
 
 | Command                       | Action                          |
 | ----------------------------- | ------------------------------- |
-| `:repos [owner]`              | Back to the start view, or the packages of a GHCR user or organization |
+| `:repos [namespace]`          | Back to the start view, or the repositories of a namespace (Docker Hub, GHCR) |
 | `:projects`                   | Harbor projects                 |
 | `:project <name>`             | Repositories of a Harbor project |
 | `:repo <name>`                | Open a repository               |
@@ -607,7 +627,8 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
 6. Copy ready-to-use commands (`docker pull`, `helm pull oci://…`,
    `cosign verify`, `oras discover`): done
 7. Repository listing where `_catalog` is unavailable and more metadata
-   providers: done for GHCR; ECR, ACR, Quay, GitLab and Harbor labels to come
+   providers: done for GHCR and Docker Hub; ECR, ACR, Quay, GitLab and Harbor
+   labels to come
 8. Layer file browser
 9. Script mode without the TUI, e.g. `beagle ls <repo> -o json`
 10. Delete / copy / tag operations behind an explicit read-write mode

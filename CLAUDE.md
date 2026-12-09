@@ -66,7 +66,7 @@ cmd/beagle/          CLI entry point: flags + config contexts → settings, conn
 internal/config/     config file (YAML): contexts, signature policies, aliases, skin; target and pattern parsing
 internal/meta/       vendor tag metadata types + Provider interface (push/pull, scans), Lister (repositories by namespace)
 internal/harbor/     Harbor v2.0 API client (detection, projects, repositories, artifacts), stdlib only
-internal/dockerhub/  Docker Hub tags API client (push/pull times), stdlib only
+internal/dockerhub/  Docker Hub API client (push/pull times, repositories of a namespace, sign-in), stdlib only
 internal/ghcr/       GitHub packages API client for ghcr.io (packages of an owner, push times), stdlib only
 internal/oci/        registry access (wraps oras-go v2), no UI code
   client.go          Client: repositories, tags, resolve, manifests, blobs, referrers
@@ -136,6 +136,24 @@ install.sh           curl | sh installer for GitHub release binaries
   `docker.io` and reads website URLs (`hubWebPath`: `_/nginx`,
   `r/ns/name`, `layers/...`), so everything after it sees `docker.io`;
   `oci.New` maps that to `registry-1.docker.io`.
+- Namespaces (Docker Hub, GHCR): `ParseTarget` returns a repository of one
+  segment with a trailing slash (`bitnami/`) for a namespace: typed so,
+  or from `hub.docker.com/u|orgs/<ns>` and GitHub package lists. `connect`
+  turns it into `ui.Options.Namespace` where a `meta.Lister` exists, and into
+  a plain repository elsewhere. A single name without the slash is a
+  namespace on GHCR always, on Docker Hub only if `library/<name>` does not
+  exist (`dockerhub.Client.Exists`). The `dockerhub.Client` (`newDockerHub`)
+  is both Provider and Lister; it lists anonymously and, with docker login
+  credentials, trades them for a token at POST /v2/auth/token (a stored JWT,
+  from Docker's own sign-in, is used as it is). A failed or rejected sign-in
+  falls back to anonymous and shows in `About`. With `--insecure` it gets its
+  own `http.Client`, so the credentials never go out without TLS
+  verification. The namespace view picks its columns from the values the
+  Lister returns (`namespaceColumns`). Docker Hub refuses anonymous users
+  pages past an offset (HTTP 403 on a later page): `each` returns
+  `truncated`, and lists come back with what was read and an error wrapping
+  `meta.ErrIncomplete`, which the namespace and tag views show as a warning
+  instead of failing.
 - GHCR: `cmd/beagle` gives ghcr.io a `ghcr.Client` (`newGitHub`), which is
   both the `meta.Provider` (PUSHED from the package versions) and a
   `meta.Lister`: the root view is then `newNamespaceView` (a `reposView` with
@@ -333,7 +351,8 @@ install.sh           curl | sh installer for GitHub release binaries
   `ReferrersAPI`, `ReferrersDisabledStatus` and `Catalog` to cover registry
   variants, and set `Harbor` for the fake Harbor API (private projects,
   proxy cache projects, basic auth, pagination, artifacts with push/pull
-  times, accessories and scans). `ocitest.Hub` fakes the Docker Hub tags API,
+  times, accessories and scans). `ocitest.Hub` fakes the Docker Hub API (tags,
+  repositories of a namespace, sign-in, private repositories),
   `ocitest.GitHub` the GitHub packages API over a `Registry`.
 - UI tests (`internal/ui/app_test.go`) drive the real `App` through a harness
   that executes commands synchronously and asserts on the rendered screen.

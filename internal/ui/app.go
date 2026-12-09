@@ -30,8 +30,8 @@ type Options struct {
 	Harbor *harbor.Client
 	// Metadata provides vendor tag metadata such as push/pull times. Optional.
 	Metadata meta.Provider
-	// Lister lists the repositories of a namespace (GHCR). Optional; beagle
-	// then starts in a namespace instead of the catalog.
+	// Lister lists the repositories of a namespace (GHCR, Docker Hub).
+	// Optional; beagle then starts in a namespace instead of the catalog.
 	Lister meta.Lister
 	// Verifier verifies cosign signatures. Optional; nil disables verification.
 	Verifier *sigverify.Verifier
@@ -134,8 +134,8 @@ func (a *App) Init() tea.Cmd {
 }
 
 // start pushes the start views: the repositories, the Harbor projects or the
-// repositories of a namespace (GHCR), and the repository and manifest beagle
-// was asked to open.
+// repositories of a namespace (GHCR, Docker Hub), and the repository and
+// manifest beagle was asked to open.
 func (a *App) start() []tea.Cmd {
 	var cmds []tea.Cmd
 	repo := a.env.client.NormalizeRepository(a.opts.Repository)
