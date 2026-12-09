@@ -102,7 +102,7 @@ internal/ui/         Bubble Tea UI
 hack/seed/           dev tool that pushes demo content to a registry
 hack/demo-gif.sh     records docs/demo.gif from docs/demo.tape (vhs) against a fresh seeded registry
 docs/                demo.tape and demo.gif for the README; screenshot.png (a still of the
-                     referrer tree from the GIF) for directory listings such as Terminal Trove
+                     referrer tree, taken by the tape) for directory listings such as Terminal Trove
 install.sh           curl | sh installer for GitHub release binaries
 .goreleaser.yaml     release build configuration
 ```

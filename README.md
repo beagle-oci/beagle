@@ -16,7 +16,7 @@ signatures, SBOMs, attestations, scan results and VEX documents, whether
 they are stored as OCI 1.1 referrers, through the referrers tag fallback or as
 legacy cosign tags.
 
-![beagle demo: tags with signature status, the referrer tree of an image, an SBOM and a Trivy report, two releases compared, switching contexts](docs/demo.gif)
+![beagle demo: tags with signature status, the referrer tree of an image with cosign and Notation signatures, a Trivy report with VEX statements, a cosign verify command copied, the files and values of a Helm chart, two releases compared](docs/demo.gif)
 
 ## Features
 
