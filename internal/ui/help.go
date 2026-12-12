@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -24,7 +25,7 @@ func helpSections() []helpSection {
 	return []helpSection{
 		{"GENERAL", b(keys.Command, keys.Filter, keys.Help, keys.Back, keys.Quit, keys.ForceQuit, keys.Reload, keys.Time)},
 		{"NAVIGATION", b(keys.Up, keys.Down, keys.PageUp, keys.PageDown, keys.Top, keys.Bottom, keys.Left, keys.Right)},
-		{"RESOURCE", append(append(b(keys.Open, keys.Referrers, keys.Raw, keys.View, keys.NextTable, keys.Mark, keys.Compare, keys.Subject), copyHint()), b(keys.ToggleAll, keys.Sort)...)},
+		{"RESOURCE", slices.Concat(b(keys.Open, keys.Referrers, keys.Raw), []hint{viewHint()}, b(keys.NextTable, keys.Mark, keys.Compare, keys.Subject), []hint{copyHint()}, b(keys.ToggleAll, keys.Sort))},
 		{"COMMANDS", []hint{
 			{":repos [namespace]", "start view, or a namespace"},
 			{":projects", "Harbor projects"},

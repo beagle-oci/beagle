@@ -87,8 +87,10 @@ func TestManifestBlobs(t *testing.T) {
 	h.command("open demo/app@" + f.AMD64.Digest.String())
 	h.expect("image", "config", "layer 1")
 
+	// The layer's media type says tar, but it is no archive.
 	h.key("down", "enter")
-	h.expect("binary", "layer 1 is binary content")
+	h.expect("not-tar", "files(demo/app@"+f.AMD64.Digest.String()+" layer 1)", "layer 1:")
+	h.key("esc")
 
 	h.key("up", "enter")
 	h.expect("config", "blob(config", `"amd64"`)

@@ -28,6 +28,7 @@ type keyMap struct {
 	Copy      key.Binding
 	Commands  key.Binding
 	View      key.Binding
+	Files     key.Binding
 	NextTable key.Binding
 	PrevTable key.Binding
 	Mark      key.Binding
@@ -62,6 +63,7 @@ var keys = keyMap{
 	Copy:      key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "copy reference")),
 	Commands:  key.NewBinding(key.WithKeys("C"), key.WithHelp("C", "copy a command")),
 	View:      key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "view content (SBOM, report, chart)")),
+	Files:     key.NewBinding(key.WithKeys("f"), key.WithHelp("f", "files of an image")),
 	NextTable: key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next table (shift+tab: previous)")),
 	PrevTable: key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "previous table")),
 	Mark:      key.NewBinding(key.WithKeys(" "), key.WithHelp("space", "mark tag")),
@@ -74,6 +76,12 @@ var keys = keyMap{
 type hint struct {
 	key  string
 	desc string
+}
+
+// viewHint shows v and f together in the help, which has no room for one
+// more line.
+func viewHint() hint {
+	return hint{keys.View.Help().Key + "/" + keys.Files.Help().Key, "view content (SBOM, report, chart) / files"}
 }
 
 // copyHint shows c and C together; the header and the help have no room

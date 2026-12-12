@@ -20,9 +20,15 @@ import (
 // rawView shows a manifest or blob as (highlighted) JSON or text.
 type rawView struct {
 	baseView
-	name     string
-	label    string
-	load     func(ctx context.Context, e *env) ([]byte, error)
+	name  string
+	label string
+	load  func(ctx context.Context, e *env) ([]byte, error)
+	// long loads have no timeout, like reading a whole layer; leaving the
+	// view cancels them. waiting replaces "Loading…" while they run.
+	long     bool
+	waiting  string
+	cancel   context.CancelFunc
+	gen      int
 	content  string
 	plain    string
 	viewport viewport.Model
@@ -31,6 +37,7 @@ type rawView struct {
 
 type rawLoadedMsg struct {
 	viewID int
+	gen    int
 	data   []byte
 	err    error
 }
@@ -105,20 +112,38 @@ func (v *rawView) setSize(w, h int) {
 	v.viewport.Width, v.viewport.Height = w, h
 }
 
+func (v *rawView) close() {
+	if v.cancel != nil {
+		v.cancel()
+	}
+}
+
 func (v *rawView) init(e *env) tea.Cmd {
+	v.close()
 	v.busy, v.err = true, nil
-	id, load := v.id(), v.load
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if v.long {
+		ctx, cancel = context.WithCancel(e.ctx)
+	} else {
+		ctx, cancel = e.timeout()
+	}
+	v.cancel = cancel
+	v.gen++
+	id, gen, load := v.id(), v.gen, v.load
 	return func() tea.Msg {
-		ctx, cancel := e.timeout()
 		defer cancel()
 		data, err := load(ctx, e)
-		return rawLoadedMsg{viewID: id, data: data, err: err}
+		return rawLoadedMsg{viewID: id, gen: gen, data: data, err: err}
 	}
 }
 
 func (v *rawView) update(e *env, msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case rawLoadedMsg:
+		if msg.gen != v.gen {
+			return nil // a reload cancelled it
+		}
 		v.busy = false
 		if msg.err != nil {
 			v.err = msg.err
@@ -152,6 +177,8 @@ func (v *rawView) render() string {
 	switch {
 	case v.err != nil && v.content == "":
 		return centered(v.width, v.height, styleError.Render(v.err.Error()))
+	case v.content == "" && v.busy && v.waiting != "":
+		return centered(v.width, v.height, styleMuted.Render(v.waiting))
 	case v.content == "":
 		return centered(v.width, v.height, styleMuted.Render("Loading…"))
 	}

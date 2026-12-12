@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -469,5 +470,44 @@ func TestAttachmentsAndCreated(t *testing.T) {
 		if created, _ := c.Created(ctx, f.ChartRepo, chart); !created.IsZero() {
 			t.Errorf("chart has no build time, got %v", created)
 		}
+	}
+}
+
+func TestOpenBlob(t *testing.T) {
+	r := ocitest.New()
+	data := []byte("layer content")
+	desc := r.PushBlob("demo/blob", ocispec.MediaTypeImageLayer, data)
+	c := newClient(t, r)
+	ctx := context.Background()
+	read := func(d ocispec.Descriptor) ([]byte, error) {
+		rc, err := c.OpenBlob(ctx, "demo/blob", d)
+		if err != nil {
+			return nil, err
+		}
+		defer rc.Close()
+		var buf strings.Builder
+		_, err = io.Copy(&buf, rc)
+		return []byte(buf.String()), err
+	}
+	got, err := read(desc)
+	if err != nil || string(got) != string(data) {
+		t.Fatalf("read %q, %v", got, err)
+	}
+	// The reader checks the size and digest of what it read.
+	for _, size := range []int64{desc.Size - 1, desc.Size + 1} {
+		d := desc
+		d.Size = size
+		if _, err := read(d); err == nil {
+			t.Errorf("size %d: no error", size)
+		}
+	}
+	tampered := r.PushTampered("demo/blob", ocispec.MediaTypeImageLayer, []byte("original data"), []byte("tampered data"))
+	if _, err := read(tampered); err == nil || !strings.Contains(err.Error(), "digest") {
+		t.Errorf("tampered blob: %v", err)
+	}
+	other := desc
+	other.Digest = digest.FromString("other")
+	if _, err := read(other); err == nil {
+		t.Error("unknown blob: no error")
 	}
 }
