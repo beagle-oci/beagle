@@ -63,6 +63,7 @@ listens there and answers with `403 Forbidden`.
 .github/pull_request_template.md
 CONTRIBUTING.md      contributor guide; keep it in sync with the rules in this file
 cmd/beagle/          CLI entry point: flags + config contexts → settings, connect (ping, Harbor, GHCR, verifier), start TUI
+  ls.go              beagle ls: the same flags and connect, then internal/report instead of the TUI
 internal/config/     config file (YAML): contexts, signature policies, aliases, skin; target and pattern parsing
 internal/meta/       vendor tag metadata types + Provider interface (push/pull, scans), Lister (repositories by namespace)
 internal/harbor/     Harbor v2.0 API client (detection, projects, repositories, artifacts), stdlib only
@@ -86,6 +87,9 @@ internal/content/    parses SBOMs, provenance, scan reports and VEX into tables,
 internal/layers/     reads layer tar archives (plain, gzip): entries, small files, Find; Merge applies
                      whiteouts; Tree indexes directories and resolves links. No UI code
 internal/compare/    compares two manifests into a content.Document (overview, platforms, layers, config)
+internal/report/     beagle ls without UI code: Repositories, Tags (details like the tag list), ReadManifest;
+                     table (output.go, control characters made visible) and JSON output
+internal/tagsort/    ByVersion: tags as versions, highest first (tag list `o`, beagle ls --sort version)
 internal/sigverify/  cosign signature verification with sigstore-go (bundles, legacy .sig tags),
                      Notation with notation-go (notation.go: trust policy and trust store)
   sigtest/           virtual Sigstore instance and Notation CA that sign test and demo content
@@ -326,6 +330,20 @@ install.sh           curl | sh installer for GitHub release binaries
   (`tabBar`, labels from `tabLabels`: table items, or document types when
   the view holds several documents); if it does not fit, the tabs around
   the current one show, with ‹ › for the rest.
+- Script mode: `main` hands `beagle ls …` to `list` (ls.go) before the TUI's
+  `setup`. Both use `newFlags` and `cliFlags.parse`, which accepts flags
+  after the target (`parseArgs`), and `connect`. The level follows the
+  target: a reference lists the manifest, a repository its tags, a
+  namespace (`ns/`, on Harbor a project) or the registry its repositories.
+  `report.Tags` reads per tag what the tag list reads (manifest, Attachments,
+  Created, chart config, verification, `meta.Provider`), concurrently, and
+  on Docker Hub (`Source.PullLimited`) only resolves digests. Keep it in
+  step with `tagsView.resolve`. JSON field names are camelCase like OCI's
+  (`mediaType`), times are UTC with `omitzero`; they are an interface for
+  scripts, so rename nothing without need. Exit status: 0 ok, 1 something
+  could not be read (the rest is printed), 2 wrong usage (`flagError`,
+  `errUsage`). Warnings (incomplete lists, failed vendor APIs, attachment
+  errors) go to stderr and do not change the status.
 - Untrusted text: registries control names, annotations, documents and
   files. `list.refresh` (table cells), `renderSummary` and `formatContent`
   pass text through `sanitize` (`ui/safe.go`), which shows control

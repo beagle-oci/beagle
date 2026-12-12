@@ -55,6 +55,7 @@ Usage:
   beagle [flags] <registry>[/<repository>[:<tag>|@<digest>]]
   beagle [flags] --context <name> [<repository>[:<tag>|@<digest>]]
   beagle [flags]                      (the current-context of the config file)
+  beagle ls [flags] <target>          (print instead of browsing, see beagle ls -h)
 
 On Harbor, beagle lists projects via the Harbor API (no admin rights needed).
 On GHCR and Docker Hub, it lists the repositories of a user or organization
@@ -77,6 +78,9 @@ Flags:
 `
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "ls" {
+		os.Exit(list(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+	}
 	opts, err := setup(os.Args[1:], os.Stdout, os.Stderr)
 	if errors.Is(err, errDone) {
 		return
@@ -160,21 +164,31 @@ func (k keyFiles) String() string {
 }
 func (k keyFiles) Set(v string) error { *k.files = append(*k.files, v); return nil }
 
-// setup parses the arguments, connects to the registry and returns the UI
-// options. It does everything except starting the TUI, so it can be tested.
-func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
-	fs := flag.NewFlagSet("beagle", flag.ContinueOnError)
+// cliFlags are the flags beagle and beagle ls share.
+type cliFlags struct {
+	*flag.FlagSet
+	cli         settings
+	configPath  *string
+	contextName *string
+	showVersion *bool
+}
+
+// newFlags defines the shared flags; usageText precedes their defaults in
+// -h.
+func newFlags(name, usageText string, stderr io.Writer) *cliFlags {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprint(fs.Output(), usage)
+		fmt.Fprint(fs.Output(), usageText)
 		fs.PrintDefaults()
 	}
-	var cli settings
+	f := &cliFlags{FlagSet: fs}
+	cli := &f.cli
 	cli.verify.rootFrom, cli.verify.keysFrom = "--sigstore-root", "--key"
 	cli.verify.identityFrom = "--certificate-identity(-regexp) and --certificate-oidc-issuer(-regexp)"
 	cli.verify.notationFrom = "--notation-config"
-	configPath := fs.String("config", "", "read contexts, aliases and skin from this `file` (default ~/.config/beagle/config.yaml)")
-	contextName := fs.String("context", "", "use this context of the config file")
+	f.configPath = fs.String("config", "", "read contexts, aliases and skin from this `file` (default ~/.config/beagle/config.yaml)")
+	f.contextName = fs.String("context", "", "use this context of the config file")
 	fs.BoolVar(&cli.plainHTTP, "plain-http", false, "use HTTP instead of HTTPS (default for localhost)")
 	fs.BoolVar(&cli.https, "https", false, "force HTTPS, even for localhost")
 	fs.BoolVar(&cli.insecure, "insecure", false, "skip TLS certificate verification")
@@ -189,44 +203,81 @@ func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
 	fs.StringVar(&signer.CertificateOIDCIssuer, "certificate-oidc-issuer", "", "trust keyless signatures only from this OIDC `issuer`")
 	fs.StringVar(&signer.CertificateOIDCIssuerRegexp, "certificate-oidc-issuer-regexp", "", "trust keyless signatures only from OIDC issuers matching this `regexp`")
 	fs.StringVar(&cli.verify.notationDir, "notation-config", "", "verify Notation signatures with the trust policy and trust store in this `dir` (default notation's own, if it has a trust policy)")
-	showVersion := fs.Bool("version", false, "print the version and exit")
-	if err := fs.Parse(args); err != nil {
+	f.showVersion = fs.Bool("version", false, "print the version and exit")
+	return f
+}
+
+// parse parses flags and the target, in any order, loads the config file
+// and works out the settings. It returns errDone after --help and
+// --version.
+func (f *cliFlags) parse(args []string, stdout io.Writer) (settings, *config.Config, error) {
+	args, err := parseArgs(f.FlagSet, args)
+	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return ui.Options{}, errDone
+			return settings{}, nil, errDone
 		}
-		return ui.Options{}, err
+		return settings{}, nil, flagError{err}
 	}
-	if *showVersion {
+	if *f.showVersion {
 		fmt.Fprintln(stdout, "beagle", version)
-		return ui.Options{}, errDone
+		return settings{}, nil, errDone
 	}
+	cli, signer := f.cli, f.cli.verify.signer
 	set := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	f.Visit(func(fl *flag.Flag) { set[fl.Name] = true })
 	if set["no-verify"] && cli.verify.disabled &&
 		(cli.verify.trustedRoot != "" || len(signer.Keys) > 0 || signer.InsecureIgnoreTlog || signer.IdentitySet() || cli.verify.notationDir != "") {
-		return ui.Options{}, errors.New("--no-verify excludes the other verification flags")
+		return settings{}, nil, errors.New("--no-verify excludes the other verification flags")
 	}
 
 	path, explicit := config.DefaultPath()
-	if *configPath != "" {
-		path, explicit = *configPath, true
+	if *f.configPath != "" {
+		path, explicit = *f.configPath, true
 	}
 	cfg := &config.Config{}
 	if path != "" {
-		var err error
 		if cfg, err = config.Load(path, explicit); err != nil {
-			return ui.Options{}, err
+			return settings{}, nil, err
 		}
 	}
 
-	s, err := chooseSettings(cfg, *contextName, fs.Args())
+	s, err := chooseSettings(cfg, *f.contextName, args)
 	if errors.Is(err, errUsage) {
-		fs.Usage()
+		f.Usage()
 	}
+	if err != nil {
+		return settings{}, nil, err
+	}
+	return s.override(cli, set), cfg, nil
+}
+
+// parseArgs parses flags that come before, between or after the arguments,
+// which it returns. "--" ends the flags.
+func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
+	var out []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		rest := fs.Args()
+		if len(rest) == 0 {
+			return out, nil
+		}
+		if i := len(args) - len(rest) - 1; i >= 0 && args[i] == "--" {
+			return append(out, rest...), nil
+		}
+		out, args = append(out, rest[0]), rest[1:]
+	}
+}
+
+// setup parses the arguments, connects to the registry and returns the UI
+// options. It does everything except starting the TUI, so it can be tested.
+func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
+	f := newFlags("beagle", usage, stderr)
+	s, cfg, err := f.parse(args, stdout)
 	if err != nil {
 		return ui.Options{}, err
 	}
-	s = s.override(cli, set)
 
 	ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
 	defer cancel()
@@ -254,6 +305,13 @@ func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
 
 // errUsage marks errors that come with the usage text.
 var errUsage = errors.New("usage")
+
+// flagError is a mistake in the flags, which the flag package has already
+// reported together with the usage text.
+type flagError struct{ err error }
+
+func (e flagError) Error() string { return e.err.Error() }
+func (e flagError) Unwrap() error { return e.err }
 
 // chooseSettings picks the context and target: the named context with an
 // optional repository, a registry argument with the settings of its first

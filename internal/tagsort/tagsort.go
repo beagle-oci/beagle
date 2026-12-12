@@ -1,4 +1,6 @@
-package ui
+// Package tagsort orders tags as versions: v1.32.0 before v1.31.10 before
+// 1.27, and tags that are no version (latest, main) after them by name.
+package tagsort
 
 import (
 	"cmp"
@@ -88,9 +90,9 @@ func comparePreField(a, b string) int {
 	return cmp.Compare(a, b)
 }
 
-// compareByVersion sorts tags with the highest version first; tags that are
+// ByVersion sorts tags with the highest version first; tags that are
 // no version (latest, main, sha-…) follow by name.
-func compareByVersion(a, b string) int {
+func ByVersion(a, b string) int {
 	va, okA := parseTagVersion(a)
 	vb, okB := parseTagVersion(b)
 	switch {
