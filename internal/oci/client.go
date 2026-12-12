@@ -306,6 +306,35 @@ func (c *Client) FetchBlob(ctx context.Context, repo string, desc ocispec.Descri
 	return content.ReadAll(io.LimitReader(rc, desc.Size+1), desc)
 }
 
+// OpenBlob streams a blob of any size. The reader checks the blob's size and
+// digest: the read that reaches the end fails if they do not match.
+func (c *Client) OpenBlob(ctx context.Context, repo string, desc ocispec.Descriptor) (io.ReadCloser, error) {
+	r, err := c.repository(repo)
+	if err != nil {
+		return nil, err
+	}
+	rc, err := r.Blobs().Fetch(ctx, desc)
+	if err != nil {
+		return nil, err
+	}
+	return &verifyingReader{vr: content.NewVerifyReader(rc, desc), Closer: rc}, nil
+}
+
+type verifyingReader struct {
+	vr *content.VerifyReader
+	io.Closer
+}
+
+func (v *verifyingReader) Read(p []byte) (int, error) {
+	n, err := v.vr.Read(p)
+	if errors.Is(err, io.EOF) {
+		if verr := v.vr.Verify(); verr != nil {
+			return n, verr
+		}
+	}
+	return n, err
+}
+
 // Referrers lists the manifests that reference desc as their subject. oras-go
 // uses the referrers API when the registry supports it and falls back to the
 // referrers tag schema (sha256-<hex>) otherwise.

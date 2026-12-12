@@ -198,7 +198,8 @@ func (a *App) contextSwitched(msg contextSwitchedMsg) tea.Cmd {
 	a.opts.Client, a.opts.Harbor, a.opts.Metadata, a.opts.Lister, a.opts.Verifier = n.Client, n.Harbor, n.Metadata, n.Lister, n.Verifier
 	a.opts.Repository, a.opts.Reference, a.opts.Namespace, a.opts.Context = n.Repository, n.Reference, n.Namespace, msg.name
 	a.connect(a.opts)
-	a.stack, a.help = nil, false
+	a.truncate(0)
+	a.help = false
 	return tea.Batch(append(a.start(), flash(flashInfo, "Switched to context %s", msg.name))...)
 }
 
@@ -228,9 +229,19 @@ func (a *App) pushView(v view) tea.Cmd {
 
 func (a *App) pop() {
 	if len(a.stack) > 1 {
-		a.stack = a.stack[:len(a.stack)-1]
+		a.truncate(len(a.stack) - 1)
 		a.top().setSize(a.contentSize())
 	}
+}
+
+// truncate leaves the first n views on the stack and closes the others.
+func (a *App) truncate(n int) {
+	for _, v := range a.stack[n:] {
+		if c, ok := v.(closer); ok {
+			c.close()
+		}
+	}
+	a.stack = a.stack[:n]
 }
 
 func (a *App) anyLoading() bool {
@@ -351,9 +362,15 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 			f.setFilter("")
 			return nil, false
 		}
+		if b, ok := top.(backer); ok && b.back() {
+			return nil, false
+		}
 		a.pop()
 		return nil, false
 	case key.Matches(msg, keys.Quit):
+		if b, ok := top.(backer); ok && b.back() {
+			return nil, false
+		}
 		if len(a.stack) == 1 {
 			return nil, true
 		}
@@ -472,7 +489,7 @@ func (a *App) runCommand(line string) tea.Cmd {
 			}
 			return a.pushView(newNamespaceView(arg))
 		}
-		a.stack = a.stack[:1]
+		a.truncate(1)
 		a.top().setSize(a.contentSize())
 		return a.top().init(a.env)
 	case "project", "p":

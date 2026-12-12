@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -83,6 +84,9 @@ func (v *manifestView) hints() []hint {
 	h := []hint{{"enter", "open"}, hintOf(keys.Referrers), hintOf(keys.Raw), copyHint()}
 	if hasContent(v.kind) {
 		h = append(h, hintOf(keys.View))
+	}
+	if v.kind == oci.KindImage || v.kind == oci.KindIndex {
+		h = append(h, hint{keys.Files.Help().Key, "files"})
 	}
 	if v.manifest != nil && v.manifest.Subject != nil {
 		h = append(h, hintOf(keys.Subject))
@@ -193,6 +197,8 @@ func (v *manifestView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 			return push(newDocumentView(v.repo, v.manifest.Descriptor, &d, subjects...))
 		}
 		return push(newDocumentView(v.repo, v.manifest.Descriptor, nil, subjects...))
+	case key.Matches(msg, keys.Files):
+		return v.files()
 	case key.Matches(msg, keys.Subject):
 		if s := v.manifest.Subject; s != nil {
 			d := *s
@@ -215,6 +221,10 @@ func (v *manifestView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 		if v.manifest.IsIndex() || oci.IsManifestMediaType(d.MediaType) {
 			return push(newManifestView(v.repo, d.Digest.String(), &d))
 		}
+		if num, ok := strings.CutPrefix(sel.role, "layer "); ok && isTarLayer(d.MediaType) {
+			n, _ := strconv.Atoi(num)
+			return push(newLayerFilesView(v.repo, v.reference, n, d))
+		}
 		if !isTextual(d.MediaType) {
 			return flash(flashWarn, "%s is binary content (%s), not shown", sel.role, humanSize(d.Size))
 		}
@@ -223,6 +233,23 @@ func (v *manifestView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 		v.list.update(msg)
 	}
 	return nil
+}
+
+// files opens the file system of this image, or of the platform selected
+// in an index.
+func (v *manifestView) files() tea.Cmd {
+	label := refString(v.repo, v.reference)
+	if !v.manifest.IsIndex() {
+		if !slices.ContainsFunc(v.manifest.Layers, func(l ocispec.Descriptor) bool { return isImageLayer(l.MediaType) }) {
+			return flash(flashWarn, "This manifest has no file system layers")
+		}
+		return push(newImageFilesView(v.repo, label, v.manifest.Descriptor))
+	}
+	sel, ok := v.list.selected()
+	if !ok || !oci.IsManifestMediaType(sel.desc.MediaType) || sel.desc.Platform == nil {
+		return flash(flashWarn, "Select a platform to see its files")
+	}
+	return push(newImageFilesView(v.repo, label+" "+sel.role, sel.desc))
 }
 
 // isTextual reports whether a blob of this media type is worth showing in

@@ -41,6 +41,17 @@ type view interface {
 	loading() bool
 }
 
+// backer views go back within themselves before the app leaves them, like
+// the files view going up a directory. back reports whether it did.
+type backer interface {
+	back() bool
+}
+
+// closer views stop their background work when they leave the stack.
+type closer interface {
+	close()
+}
+
 // filterable views support "/" filtering.
 type filterable interface {
 	setFilter(string)

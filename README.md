@@ -38,6 +38,9 @@ anything in a registry.
   VEX documents attached to an image are applied to its scan findings
 - Helm charts from OCI registries: files, default values with their descriptions,
   dependencies and README, without downloading anything to disk
+- Layer file browser: the file system of an image with its layers applied (deleted
+  files gone, the layer each file comes from) or what a single layer changes, with
+  modes, owners and links; text files open in place
 - Compare two tags: platforms, layers (with the Dockerfile step that made them), image
   config (env, labels, ports, entrypoint, user), signatures and attachments
 - Copy ready-made commands for what you selected: `docker pull`, `helm pull` and
@@ -423,6 +426,26 @@ copies a path, key, repository or line, and `y` shows `Chart.yaml`,
 description of each chart in the INFO column.
 beagle reads charts up to 64 MiB that unpack to at most 128 MiB.
 
+### Layer files
+
+`f` in the manifest view of an image shows its file system: the layers
+applied in order, the way a container runtime does, so what a later layer
+deletes or hides (OCI whiteouts) is gone. The LAYER column says which layer
+each file comes from. In an index, `f` opens the platform you selected.
+`enter` on a single layer shows what that layer changes, deleted files
+included.
+
+- `enter` goes into a directory or follows a link, `esc` goes up again
+- `enter` on a text file shows it: small files at once, larger ones (up to
+  1 MiB) after reading their layer again
+- `a` lists all paths, so `/` filters across directories; `c` copies a path
+- modes read like `ls -l`; setuid and setgid files stand out
+
+beagle streams the layers, plain tar or gzip, keeps their file lists and
+small files in memory and writes nothing to disk. Every layer is checked
+against its digest. Lists stop at a million entries; zstd-compressed layers
+are not supported yet.
+
 ### Comparing tags
 
 Mark a tag in the tag list with `space`, then press `d` on another one, or
@@ -538,13 +561,14 @@ for them.
 | `r`              | Referrer tree of the selected tag / manifest        |
 | `y`              | Raw manifest JSON                                   |
 | `v`              | View an SBOM, provenance, scan report, VEX or Helm chart |
+| `f`              | Files of an image (in an index: of the selected platform) |
 | `tab` / `shift+tab` | Next / previous table of a document (packages, findings) |
 | `space`          | Mark a tag for comparison                           |
 | `d`              | Compare the marked tag with the selected one        |
 | `s`              | Go to the subject of a referrer                     |
 | `c`              | Copy the reference to the clipboard (OSC 52)        |
 | `C`              | Pick a ready-made command (`docker pull`, `helm install`, `cosign verify`, …) and copy it |
-| `a`              | Show/hide `sha256-*` tags (hidden at first), or findings resolved by VEX |
+| `a`              | Show/hide `sha256-*` tags (hidden at first), findings resolved by VEX, or all paths in the file browser |
 | `o`              | Sort tags: registry order / version / newest / name |
 | `t`              | Show times as timestamps / age                      |
 | `←` `→` / `h` `l` | Scroll columns sideways when they do not fit       |
@@ -641,7 +665,8 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
 7. Repository listing where `_catalog` is unavailable and more metadata
    providers: done for GHCR and Docker Hub; ECR, ACR, Quay, GitLab and Harbor
    labels to come
-8. Layer file browser
+8. Layer file browser (`f`, `enter` on a layer): done for tar and gzip
+   layers; zstd to come
 9. Script mode without the TUI, e.g. `beagle ls <repo> -o json`
 10. Delete / copy / tag operations behind an explicit read-write mode
 

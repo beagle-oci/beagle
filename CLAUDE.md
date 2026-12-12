@@ -83,6 +83,8 @@ internal/content/    parses SBOMs, provenance, scan reports and VEX into tables,
   vex.go             ApplyVEX: marks findings with the VEX statements that cover them (purl matching)
   helm.go            packaged Helm charts (gzip magic in Parse): Chart.yaml, values, dependencies, files, README
   testdata/          real-world shaped samples of every format
+internal/layers/     reads layer tar archives (plain, gzip): entries, small files, Find; Merge applies
+                     whiteouts; Tree indexes directories and resolves links. No UI code
 internal/compare/    compares two manifests into a content.Document (overview, platforms, layers, config)
 internal/sigverify/  cosign signature verification with sigstore-go (bundles, legacy .sig tags),
                      Notation with notation-go (notation.go: trust policy and trust store)
@@ -98,6 +100,7 @@ internal/ui/         Bubble Tea UI
   vex.go             finds the VEX attached to a report's subject and applies it (content.ApplyVEX)
   compare.go         compare view (space + d, :diff): loads both sides, renders via documentView
   commands.go        commands view (C): ready-made docker/helm/cosign/notation/oras/crane lines to copy
+  files.go           files view (f, enter on a layer): directories of a layer or a whole image
   layout.go help.go styles.go keys.go
 hack/seed/           dev tool that pushes demo content to a registry
 hack/demo-gif.sh     records docs/demo.gif from docs/demo.tape (vhs) against a fresh seeded registry
@@ -302,6 +305,23 @@ install.sh           curl | sh installer for GitHub release binaries
   `--insecure-ignore-tlog`); keep it in step when verification options
   change. beagle never runs these commands. `c` and `C` share one line in the
   header and the help (`copyHint`), which have no room for another.
+- Layer files: `f` in the manifest view (an image, or the selected platform
+  of an index) pushes `newImageFilesView`, `enter` on a tar layer
+  (`isTarLayer`, Helm charts included) `newLayerFilesView`. The view streams
+  each layer through `oci.Client.OpenBlob`, which checks size and digest at
+  the end, so `layers.Read` and `layers.Find` always read to the end.
+  `layers.Read` sniffs gzip and zstd magic (zstd: `ErrZstd`, no dependency
+  for it yet), keeps entries (`maxFileEntries`) and small files
+  (`keepFileSize`, `maxKeptContent`); larger files up to `maxOpenSize` are
+  read again from their layer (`newLayerFileView`, a `long` rawView). Merging
+  and indexing happen in the command, not in `update`. A single layer lists
+  its whiteouts as deleted entries; `layers.Merge` applies them in two passes
+  per layer (deletions first). Reading has no timeout but stops when the
+  view leaves the stack: `App.truncate` calls `close` on views that
+  implement `closer`, and `esc`/`q` ask a `backer` first (the files view
+  goes up a directory or leaves the flat list). Reloads bump `gen` so the
+  cancelled read's result is dropped. `v` and `f` share one help line
+  (`viewHint`).
 - With more than one table, `documentView.summary` starts with a tab row
   (`tabBar`, labels from `tabLabels`: table items, or document types when
   the view holds several documents); if it does not fit, the tabs around

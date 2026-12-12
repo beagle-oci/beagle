@@ -90,6 +90,17 @@ func (r *Registry) PushBlob(repoName, mediaType string, data []byte) ocispec.Des
 	return ocispec.Descriptor{MediaType: mediaType, Digest: d, Size: int64(len(data))}
 }
 
+// PushTampered stores data under the digest of original, as a registry
+// that serves the wrong content would, and returns the descriptor of
+// original.
+func (r *Registry) PushTampered(repoName, mediaType string, original, data []byte) ocispec.Descriptor {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d := digest.FromBytes(original)
+	r.repo(repoName).blobs[d] = data
+	return ocispec.Descriptor{MediaType: mediaType, Digest: d, Size: int64(len(original))}
+}
+
 // PushManifest stores a manifest (any JSON-marshalable value), tags it if tag
 // is not empty, and returns its descriptor. Manifests with a subject are
 // added to the referrers tag schema when the referrers API is disabled.
