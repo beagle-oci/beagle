@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -132,6 +133,22 @@ func TestSetupErrors(t *testing.T) {
 
 	if _, _, _, err := runSetup(t, "Not A Host"); err == nil {
 		t.Fatal("invalid registry names must fail")
+	}
+}
+
+func TestModuleVersion(t *testing.T) {
+	for _, tc := range []struct {
+		info *debug.BuildInfo
+		ok   bool
+		want string
+	}{
+		{&debug.BuildInfo{Main: debug.Module{Version: "v0.13.0"}}, true, "v0.13.0"},
+		{&debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, true, ""},
+		{nil, false, ""},
+	} {
+		if got := moduleVersion(tc.info, tc.ok); got != tc.want {
+			t.Errorf("moduleVersion(%+v) = %q, want %q", tc.info, got, tc.want)
+		}
 	}
 }
 

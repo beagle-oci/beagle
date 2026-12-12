@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -27,8 +29,25 @@ import (
 	"github.com/beagle-oci/beagle/internal/ui"
 )
 
-// version is set at build time via -ldflags "-X main.version=...".
+// version is set at build time via -ldflags "-X main.version=...". Without
+// it, the module version Go records takes its place (go install ...@v0.13.0).
 var version = "dev"
+
+func init() {
+	if version == "dev" {
+		info, ok := debug.ReadBuildInfo()
+		version = cmp.Or(moduleVersion(info, ok), version)
+	}
+}
+
+// moduleVersion is the version of the main module in the build info, or ""
+// for a build from a checkout without version control information.
+func moduleVersion(info *debug.BuildInfo, ok bool) string {
+	if !ok || info == nil || info.Main.Version == "(devel)" {
+		return ""
+	}
+	return info.Main.Version
+}
 
 const usage = `beagle - sniff around OCI registries
 
