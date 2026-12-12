@@ -14,7 +14,8 @@
 manifests and, above all, see everything that is attached to an image:
 signatures, SBOMs, attestations, scan results and VEX documents, whether
 they are stored as OCI 1.1 referrers, through the referrers tag fallback or as
-legacy cosign tags.
+legacy cosign tags. It only reads: beagle never pushes, deletes or changes
+anything in a registry.
 
 ![beagle demo: tags with signature status, the referrer tree of an image with cosign and Notation signatures, a Trivy report with VEX statements, a cosign verify command copied, the files and values of a Helm chart, two releases compared](docs/demo.gif)
 
@@ -31,10 +32,12 @@ legacy cosign tags.
   **ATTACHED** (SBOM, attestation, VEX, scan reports) and the build time (**CREATED**)
 - Verifies cosign signatures (keyless or with your public keys, Sigstore bundles and
   legacy `.sig` tags) with [sigstore-go](https://github.com/sigstore/sigstore-go) and
-  shows who signed and when
+  Notation signatures with your trust policy, and shows who signed and when
 - Content viewer: SBOM packages and licenses, SLSA build provenance, vulnerability
   findings and VEX statements as filterable tables, also inside signed attestations;
-  Helm charts with their values, dependencies, files and README
+  VEX documents attached to an image are applied to its scan findings
+- Helm charts from OCI registries: files, default values with their descriptions,
+  dependencies and README, without downloading anything to disk
 - Compare two tags: platforms, layers (with the Dockerfile step that made them), image
   config (env, labels, ports, entrypoint, user), signatures and attachments
 - Copy ready-made commands for what you selected: `docker pull`, `helm pull` and
@@ -50,7 +53,8 @@ legacy cosign tags.
   versions, source repository) via GitHub's packages API; GitHub package URLs work too
 - Docker Hub support: browse the repositories of a user or organization (pulls, stars,
   description), the Docker Official Images or your own after `docker login`
-- Uses your Docker credentials (`docker login`, `oras login`, credential helpers)
+- Uses your Docker credentials (`docker login`, `oras login`, credential helpers) and
+  never shows or logs them; read-only, it never writes to a registry
 - k9s-style navigation: `:` commands, `/` filter, breadcrumbs, `esc` to go back
 - Contexts in a config file like kubeconfig (`:ctx`), with signature policies per
   repository, command aliases and color skins
@@ -98,6 +102,8 @@ go install github.com/beagle-oci/beagle/cmd/beagle@latest
 
 Or from a checkout: `make build` puts the binary into `bin/beagle`.
 
+There are no Windows builds yet.
+
 ### Verifying releases
 
 Every release since v0.2.0 is signed and comes with SBOMs:
@@ -139,6 +145,11 @@ beagle --certificate-oidc-issuer https://accounts.google.com \
   --certificate-identity krel-trust@k8s-releng-prod.iam.gserviceaccount.com \
   registry.k8s.io/kube-apiserver
 ```
+
+Without the flags beagle still verifies the signatures and shows who made
+them; it just does not check that the signer is the one you expect. To just
+look around, no flags or login needed: `beagle docker.io/bitnami` lists a
+Docker Hub namespace.
 
 In the tag list, `o` sorts by version with the highest first, `/` filters,
 `enter` opens a manifest with its signature check, `r` shows everything
@@ -261,7 +272,8 @@ deprecated schema 1 format show as `schema1`; beagle does not read them.
 `o` sorts the tags by version (highest first, other tags by name after
 them), by time (newest first) or by name. Details load only for the tags in
 view, so sorting by time covers the tags loaded so far, except on Harbor,
-Docker Hub and GHCR, which report push times for all tags. Sorting by version needs no
+Docker Hub and GHCR, which report push times for all tags (Docker Hub, for
+anonymous users, only for the first pages). Sorting by version needs no
 details and suits large repositories best.
 
 ### Signature verification
@@ -300,11 +312,11 @@ beagle --certificate-identity-regexp '^https://github.com/my-org/' \
 
 The identity applies to every repository in the session unless a
 [context](#config-file-and-contexts) sets policies for some repositories;
-key-signed signatures are trusted by their key. The manifest view of an image, a Helm
-chart or any other artifact shows who
-signed it (email, CI workflow or key, OIDC issuer, source repository and commit)
-and when it was logged; the referrer tree has a `VERIFIED` column for every
-signature and signed attestation.
+key-signed signatures are trusted by their key. The manifest view of an
+image, a Helm chart or any other artifact shows who signed it (email, CI
+workflow or key, OIDC issuer, source repository and commit) and when it was
+logged; the referrer tree has a `VERIFIED` column for every signature and
+signed attestation.
 
 The trust root of the Sigstore public-good instance is fetched via TUF on
 first use and cached in `~/.sigstore/root`, shared with cosign. For a private
@@ -379,12 +391,12 @@ attestations (`docker buildx build --sbom --provenance`) in an attestation
 manifest inside the image index. `v` on such a manifest shows the first
 document, and `tab` goes on to the next. `enter` shows the manifest itself
 instead: its layers, with each layer's predicate type in the TITLE column;
-`v` on a layer starts with that one. beagle recognizes documents by their content, not by media or
-predicate types, so CSAF, which has neither, is found in any artifact or
-custom attestation. Other in-toto predicates are shown as a list of keys and
-values. beagle reads documents up to 64 MiB. Control characters in what a
-registry serves show up as symbols (`␛`), so no document, file or annotation
-can send escape sequences to your terminal.
+`v` on a layer starts with that one. beagle recognizes documents by their
+content, not by media or predicate types, so CSAF, which has neither, is
+found in any artifact or custom attestation. Other in-toto predicates are
+shown as a list of keys and values. beagle reads documents up to 64 MiB.
+Control characters in what a registry serves show up as symbols (`␛`), so no
+document, file or annotation can send escape sequences to your terminal.
 
 ### Helm charts
 
@@ -405,10 +417,10 @@ writing it to disk or rendering anything:
   repository and condition (`requirements.yaml` for apiVersion v1 charts)
 - the README
 
-The files come first; `tab` and `shift+tab` step through the rest. `c` copies a path, key,
-repository or line, and `y` shows `Chart.yaml`, `values.yaml` or the README
-as it is. The tag list
-names the app version and description of each chart in the INFO column.
+The files come first; `tab` and `shift+tab` step through the rest. `c`
+copies a path, key, repository or line, and `y` shows `Chart.yaml`,
+`values.yaml` or the README as it is. The tag list names the app version and
+description of each chart in the INFO column.
 beagle reads charts up to 64 MiB that unpack to at most 128 MiB.
 
 ### Comparing tags
@@ -488,13 +500,13 @@ Public repositories work anonymously; after `docker login` beagle uses your
 account, which raises the pull rate limit and shows your private
 repositories. Anonymous users also get only the first pages of long lists
 (the repositories of `bitnami`, the tags of a busy repository): beagle shows
-those and says so in the status line. For the API, beagle trades the credentials for a short-lived
-token at `hub.docker.com` (personal access tokens and passwords work, and so
-does the access token Docker's own sign-in stores); if that fails, the
-header says so and the API is used anonymously. The tag list shows `PUSHED`
-and `PULLED` from Docker Hub's API and sends only HEAD requests, which do
-not count against the rate limit, so signatures are verified when you open
-a manifest.
+those and says so in the status line. For the API, beagle trades the
+credentials for a short-lived token at `hub.docker.com` (personal access
+tokens and passwords work, and so does the access token Docker's own sign-in
+stores); if that fails, the header says so and the API is used anonymously.
+The tag list shows `PUSHED` and `PULLED` from Docker Hub's API and sends only
+HEAD requests, which do not count against the rate limit, so signatures are
+verified when you open a manifest.
 
 ### GHCR
 
@@ -593,10 +605,10 @@ docs signer for `demo/docs`, and `demo-unverified` does not verify at all.
 For the content viewer, `demo/app:v1.0.0` carries an SPDX SBOM, a signed SLSA
 v1 attestation, a signed CycloneDX SBOM with vulnerabilities, an OpenVEX
 document and a legacy `.att` tag with SLSA v0.2 provenance; its arm64 image
-has a SARIF scan report and a signed CycloneDX VEX that answers it. `v0.9.0` has a
-signed cosign `vuln` attestation and a CSAF VEX document that answers it, and
-`v1.1.0-rc.1` is built like
-`docker buildx build --sbom --provenance`, with a BuildKit attestation manifest.
+has a SARIF scan report and a signed CycloneDX VEX that answers it. `v0.9.0`
+has a signed cosign `vuln` attestation and a CSAF VEX document that answers
+it, and `v1.1.0-rc.1` is built like `docker buildx build --sbom
+--provenance`, with a BuildKit attestation manifest.
 
 To try the comparison, mark `v0.9.0` and press `d` on `v1.0.0` or
 `v1.1.0-rc.1`: the demo images share a base layer, change the app layer and
