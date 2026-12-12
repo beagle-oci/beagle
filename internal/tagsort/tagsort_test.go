@@ -1,4 +1,4 @@
-package ui
+package tagsort
 
 import (
 	"math/rand/v2"
@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestCompareByVersion(t *testing.T) {
+func TestByVersion(t *testing.T) {
 	want := []string{
 		"3",
 		"v1.32.0",
@@ -30,7 +30,7 @@ func TestCompareByVersion(t *testing.T) {
 	}
 	got := slices.Clone(want)
 	rand.Shuffle(len(got), func(i, j int) { got[i], got[j] = got[j], got[i] })
-	slices.SortStableFunc(got, compareByVersion)
+	slices.SortStableFunc(got, ByVersion)
 	if !slices.Equal(got, want) {
 		t.Errorf("sorted by version:\n got %q\nwant %q", got, want)
 	}

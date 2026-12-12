@@ -105,7 +105,8 @@ func TestSetupHarbor(t *testing.T) {
 		t.Fatalf("Harbor not detected: %+v", opts)
 	}
 
-	opts, _, _, err = runSetup(t, "--no-harbor", host)
+	// Flags may also follow the target.
+	opts, _, _, err = runSetup(t, host, "--no-harbor")
 	if err != nil {
 		t.Fatal(err)
 	}

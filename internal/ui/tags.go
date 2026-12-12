@@ -17,6 +17,7 @@ import (
 	"github.com/beagle-oci/beagle/internal/meta"
 	"github.com/beagle-oci/beagle/internal/oci"
 	"github.com/beagle-oci/beagle/internal/sigverify"
+	"github.com/beagle-oci/beagle/internal/tagsort"
 )
 
 const (
@@ -651,7 +652,7 @@ func (v *tagsView) applyVisibility() {
 	}
 	switch v.sort {
 	case sortVersion:
-		slices.SortStableFunc(items, func(a, b *tagItem) int { return compareByVersion(a.name, b.name) })
+		slices.SortStableFunc(items, func(a, b *tagItem) int { return tagsort.ByVersion(a.name, b.name) })
 	case sortNewest:
 		slices.SortStableFunc(items, func(a, b *tagItem) int {
 			// Unknown times sort last; newer first.

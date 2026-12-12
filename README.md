@@ -59,6 +59,8 @@ anything in a registry.
 - Uses your Docker credentials (`docker login`, `oras login`, credential helpers) and
   never shows or logs them; read-only, it never writes to a registry
 - k9s-style navigation: `:` commands, `/` filter, breadcrumbs, `esc` to go back
+- Script mode: `beagle ls` prints repositories, tags (with signatures and
+  attachments) and manifests as a table or JSON
 - Contexts in a config file like kubeconfig (`:ctx`), with signature policies per
   repository, command aliases and color skins
 
@@ -173,6 +175,8 @@ beagle ghcr.io/oras-project               # GHCR: the packages of a user or orga
 beagle harbor.example.com                 # Harbor: start in the project list
 beagle localhost:5050/demo/app:v1.0.0     # open a manifest directly
 beagle --context prod library/nginx       # a repository in the registry of a context
+
+beagle ls ghcr.io/oras-project/oras       # print the tag list instead, see below
 ```
 
 | Flag           | Description                                           |
@@ -197,6 +201,37 @@ case start beagle with a repository or use `:repo <name>`. On Docker Hub and
 GHCR beagle lists the repositories of a user or organization (a namespace)
 instead, see [Docker Hub](#docker-hub) and [GHCR](#ghcr). A namespace with a
 slash after it, like `docker.io/bitnami/`, is always taken as one.
+
+### Script mode (`beagle ls`)
+
+`beagle ls` prints what the TUI shows instead of opening it: as a table, or
+with `-o json` for scripts and `jq`. What it lists depends on the target:
+
+| Target | Lists |
+| ------ | ----- |
+| `<registry>` | Repositories: the catalog, all Harbor projects, or your namespace on Docker Hub and GHCR |
+| `<registry>/<namespace>/` | Repositories of a Docker Hub or GHCR namespace or a Harbor project |
+| `<registry>/<repository>` | Tags with digest, kind, platforms or layers, signatures (verified), attachments, build time and push/pull times and scan results where the registry's API has them |
+| `<registry>/<repository>:<tag>` or `@<digest>` | The manifest with its signatures and attachments, and its platforms or config and layers |
+
+```sh
+beagle ls ghcr.io/oras-project/oras --sort version --limit 5
+beagle ls -o json registry.k8s.io/kube-apiserver:v1.32.0 | jq .verification
+# tags whose signatures do not verify with the signer of a context
+beagle ls --context prod -o json library/app | jq -r '.[] | select(.verification.status != "verified") | .tag'
+```
+
+It takes the same flags and contexts as the TUI, also after the target, and
+verifies signatures the same way (`--no-verify` skips that). `--sort
+registry|version|name` orders the tags, `--limit n` keeps the first `n`
+(tags and repositories) and reads only those, and `--all` includes the
+`sha256-*` tags of cosign and the referrers fallback. On Docker Hub, tag
+lists only resolve digests, because reading manifests counts against its
+pull rate limit; `beagle ls` on a single tag reads everything. The exit status
+is 0 if everything was read, 1 if something could not be (the rest is still
+printed, with the errors on stderr) and 2 for wrong usage. Text from a
+registry is printed with control characters made visible, as in the TUI;
+JSON escapes them.
 
 ### Config file and contexts
 
@@ -667,7 +702,8 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
    labels to come
 8. Layer file browser (`f`, `enter` on a layer): done for tar and gzip
    layers; zstd to come
-9. Script mode without the TUI, e.g. `beagle ls <repo> -o json`
+9. Script mode without the TUI: done for `beagle ls` (repositories, tags,
+   manifests; table or JSON); referrer trees and `beagle verify` to come
 10. Delete / copy / tag operations behind an explicit read-write mode
 
 ## Contributing
