@@ -1,0 +1,33 @@
+name: vulncheck
+
+# govulncheck reports known vulnerabilities in the Go modules and the Go
+# standard library that beagle's code actually calls. It runs on changes and
+# weekly, because new vulnerabilities are published without changes here.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Uses the toolchain line of go.mod, so the standard library checked is
+      # the one releases are built with.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: govulncheck
+        run: make vulncheck

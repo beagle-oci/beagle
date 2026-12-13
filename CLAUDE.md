@@ -40,6 +40,7 @@ make test                  # unit + UI tests (no network needed)
 make test-race             # with the race detector
 make cover                 # coverage per package (hack/coverage.sh), make cover-html for details
 make lint                  # go vet + gofmt check (make golangci for golangci-lint)
+make vulncheck             # govulncheck: known vulnerabilities in code beagle calls (needs network)
 make registry              # in-memory olareg registry on :5050 (referrers API)
 make registry-noreferrers  # olareg on :5051 without referrers API (tag fallback)
 make seed                  # push demo content to localhost:5050 (REGISTRY=... to override)
@@ -483,6 +484,14 @@ install.sh           curl | sh installer for GitHub release binaries
 - Test the release config locally: `goreleaser check` and
   `goreleaser release --snapshot --clean` (output in `dist/`).
 - The `ci` workflow runs vet, gofmt and tests on pushes to `main` and on PRs.
+- The `vulncheck` workflow runs govulncheck (`make vulncheck`) on pushes to
+  `main`, on PRs and weekly; the release workflow runs it before
+  GoReleaser, so no release ships a known vulnerability in code beagle
+  calls. govulncheck checks the standard library of the Go that runs it:
+  the `toolchain` line in go.mod, which setup-go installs in CI and
+  releases. Keep it at the latest patch release of the Go version in use
+  (`go get toolchain@go1.27.N`); the weekly run fails when a newer patch
+  fixes something beagle calls. Module updates come from Dependabot.
 - Releases are signed: GoReleaser creates an SPDX SBOM per archive (syft) and
   signs `checksums.txt` keyless with cosign (`checksums.txt.sigstore.json`);
   `actions/attest-build-provenance` adds SLSA provenance. `install.sh`

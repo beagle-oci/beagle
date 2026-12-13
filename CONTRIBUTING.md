@@ -54,8 +54,8 @@ conventions. It is written for both humans and AI assistants.
 - **Tests.** New behavior comes with tests. UI tests in `internal/ui` drive
   the app with key presses against an in-memory registry; follow the existing
   ones. `make cover` shows the coverage per package.
-- **Checks.** Run `make lint test` before pushing; CI runs `go vet`, `gofmt`
-  and the tests on every pull request.
+- **Checks.** Run `make lint test` before pushing; CI runs `go vet`, `gofmt`,
+  the tests and govulncheck (`make vulncheck`) on every pull request.
 - **English** in code, comments, docs and commit messages. Commit subjects in
   imperative mood, at most about 72 characters, e.g.
   `Add referrer tree for index platforms`.

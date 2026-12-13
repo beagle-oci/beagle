@@ -31,6 +31,14 @@ example:
   saved content that was not checked against its digest
 - problems in the release artifacts or the install script
 
+## Known vulnerabilities in dependencies
+
+govulncheck checks beagle's code for known vulnerabilities in the Go modules
+it uses and in the Go standard library, on every change, weekly and before
+every release, which is built with the latest patch release of Go.
+Dependabot keeps modules and GitHub Actions up to date. You can run the
+check yourself with `make vulncheck`.
+
 ## Verifying releases
 
 Release archives come with SBOMs, a keyless cosign signature of
