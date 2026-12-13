@@ -222,12 +222,40 @@ func entry(h *tar.Header, index int) (Entry, bool) {
 // Find reads the content of a regular file in a layer blob, up to max
 // bytes. It reads the blob to the end, so a verifying reader sees all of it.
 func Find(r io.Reader, name string, max int64) ([]byte, error) {
+	var data []byte
+	err := withFile(r, name, func(size int64, content io.Reader) error {
+		if size > max {
+			return fmt.Errorf("%s is %d bytes, more than %d", clean(name), size, max)
+		}
+		var err error
+		data, err = io.ReadAll(io.LimitReader(content, size))
+		return err
+	})
+	return data, err
+}
+
+// Extract copies a regular file of a layer blob to w and returns its size.
+// It reads the blob to the end, so a verifying reader sees all of it: w
+// gets the content before the blob's digest is checked, and an error
+// afterwards means it must not be used.
+func Extract(r io.Reader, name string, w io.Writer) (int64, error) {
+	var n int64
+	err := withFile(r, name, func(size int64, content io.Reader) error {
+		var err error
+		n, err = io.Copy(w, io.LimitReader(content, size))
+		return err
+	})
+	return n, err
+}
+
+// withFile calls fn with the first regular file at name in a layer blob and
+// reads the blob to its end.
+func withFile(r io.Reader, name string, fn func(size int64, content io.Reader) error) error {
 	tr, err := open(r)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	name = clean(name)
-	var data []byte
 	found := false
 	for {
 		h, err := tr.Next()
@@ -235,26 +263,23 @@ func Find(r io.Reader, name string, max int64) ([]byte, error) {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if found || clean(h.Name) != name || (h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeRegA) {
 			continue
 		}
-		if h.Size > max {
-			return nil, fmt.Errorf("%s is %d bytes, more than %d", name, h.Size, max)
-		}
-		if data, err = io.ReadAll(io.LimitReader(tr, h.Size)); err != nil {
-			return nil, err
-		}
 		found = true
+		if err := fn(h.Size, tr); err != nil {
+			return err
+		}
 	}
 	if _, err := io.Copy(io.Discard, r); err != nil {
-		return nil, err
+		return err
 	}
 	if !found {
-		return nil, fmt.Errorf("%s: %w", name, ErrNotFound)
+		return fmt.Errorf("%s: %w", name, ErrNotFound)
 	}
-	return data, nil
+	return nil
 }
 
 // Merge applies layers in order, as a container runtime does: a whiteout

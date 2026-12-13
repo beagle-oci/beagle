@@ -306,14 +306,15 @@ func (c *Client) FetchBlob(ctx context.Context, repo string, desc ocispec.Descri
 	return content.ReadAll(io.LimitReader(rc, desc.Size+1), desc)
 }
 
-// OpenBlob streams a blob of any size. The reader checks the blob's size and
-// digest: the read that reaches the end fails if they do not match.
+// OpenBlob streams a blob of any size, or a manifest. The reader checks the
+// content's size and digest: the read that reaches the end fails if they do
+// not match.
 func (c *Client) OpenBlob(ctx context.Context, repo string, desc ocispec.Descriptor) (io.ReadCloser, error) {
 	r, err := c.repository(repo)
 	if err != nil {
 		return nil, err
 	}
-	rc, err := r.Blobs().Fetch(ctx, desc)
+	rc, err := r.Fetch(ctx, desc)
 	if err != nil {
 		return nil, err
 	}

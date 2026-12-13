@@ -11,7 +11,8 @@ referrers API, the referrers tag fallback and legacy cosign tags.
 
 beagle is **read-only**. Do not add operations that modify a registry (push,
 delete, tag) unless explicitly requested; when they come, they belong behind
-an explicit read-write mode.
+an explicit read-write mode. Local files are written only on an explicit
+save (`p`), never as a side effect.
 
 ## Language
 
@@ -105,6 +106,7 @@ internal/ui/         Bubble Tea UI
   compare.go         compare view (space + d, :diff): loads both sides, renders via documentView
   commands.go        commands view (C): ready-made docker/helm/cosign/notation/oras/crane lines to copy
   files.go           files view (f, enter on a layer): directories of a layer or a whole image
+  save.go            p: saveRequest, the save prompt, writeNewFile (temp file, digest checked, no overwrite)
   layout.go help.go styles.go keys.go
 hack/seed/           dev tool that pushes demo content to a registry
 hack/demo-gif.sh     records docs/demo.gif from docs/demo.tape (vhs) against a fresh seeded registry
@@ -330,6 +332,19 @@ install.sh           curl | sh installer for GitHub release binaries
   (`tabBar`, labels from `tabLabels`: table items, or document types when
   the view holds several documents); if it does not fit, the tabs around
   the current one show, with ‹ › for the rest.
+- Saving (`p`): a view answers `keys.Save` with `askSave(saveRequest)`
+  (`saveBlob` streams through `OpenBlob`, `saveBytes` writes what beagle
+  read already, the files view uses `layers.Extract`); the app asks for the
+  path in `modeSave` and runs `startSave`. `writeNewFile` writes to a
+  `.beagle-*.part` file next to the target and links it into place only if
+  `write` succeeded, which for registry content means the digest matched;
+  it never overwrites (`os.Link`, or a checked rename where file systems
+  lack hard links) and sets 0644. Names from a registry go through
+  `safeFileName`; the path the user types is theirs. The prompt starts with
+  `suggestedPath` (working directory, home as `~`, see `homePath`), and the
+  result stays `savedFlashDuration`. Quitting with saves in
+  progress asks first (`App.quit`), and main calls `RemovePartialFiles`.
+  `p` shares the help line with `c/C` (`copySaveHint`).
 - Script mode: `main` hands `beagle ls …` to `list` (ls.go) before the TUI's
   `setup`. Both use `newFlags` and `cliFlags.parse`, which accepts flags
   after the target (`parseArgs`), and `connect`. The level follows the

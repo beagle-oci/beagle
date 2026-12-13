@@ -27,6 +27,7 @@ type keyMap struct {
 	Subject   key.Binding
 	Copy      key.Binding
 	Commands  key.Binding
+	Save      key.Binding
 	View      key.Binding
 	Files     key.Binding
 	NextTable key.Binding
@@ -62,6 +63,7 @@ var keys = keyMap{
 	Subject:   key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "go to subject")),
 	Copy:      key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "copy reference")),
 	Commands:  key.NewBinding(key.WithKeys("C"), key.WithHelp("C", "copy a command")),
+	Save:      key.NewBinding(key.WithKeys("p"), key.WithHelp("p", "save to a file")),
 	View:      key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "view content (SBOM, report, chart)")),
 	Files:     key.NewBinding(key.WithKeys("f"), key.WithHelp("f", "files of an image")),
 	NextTable: key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next table (shift+tab: previous)")),
@@ -88,6 +90,13 @@ func viewHint() hint {
 // for one more line.
 func copyHint() hint {
 	return hint{keys.Copy.Help().Key + "/" + keys.Commands.Help().Key, "copy reference / a command"}
+}
+
+// copySaveHint adds p to copyHint in the help, which has no room for one
+// more line.
+func copySaveHint() hint {
+	h := copyHint()
+	return hint{h.key + "/" + keys.Save.Help().Key, h.desc + " / save"}
 }
 
 func hintOf(b key.Binding) hint {

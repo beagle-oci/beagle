@@ -81,7 +81,7 @@ func (v *manifestView) subject() string { return refString(v.repo, v.reference) 
 func (v *manifestView) count() int      { return v.list.count() }
 
 func (v *manifestView) hints() []hint {
-	h := []hint{{"enter", "open"}, hintOf(keys.Referrers), hintOf(keys.Raw), copyHint()}
+	h := []hint{{"enter", "open"}, hintOf(keys.Referrers), hintOf(keys.Raw), copyHint(), {keys.Save.Help().Key, "save"}}
 	if hasContent(v.kind) {
 		h = append(h, hintOf(keys.View))
 	}
@@ -199,6 +199,10 @@ func (v *manifestView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 		return push(newDocumentView(v.repo, v.manifest.Descriptor, nil, subjects...))
 	case key.Matches(msg, keys.Files):
 		return v.files()
+	case key.Matches(msg, keys.Save):
+		if sel, ok := v.list.selected(); ok {
+			return askSave(saveBlob(v.repo, sel.role, blobFileName(v.repo, v.reference, sel.role, sel.desc), sel.desc))
+		}
 	case key.Matches(msg, keys.Subject):
 		if s := v.manifest.Subject; s != nil {
 			d := *s

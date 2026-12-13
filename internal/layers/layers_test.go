@@ -121,6 +121,28 @@ func TestFind(t *testing.T) {
 	}
 }
 
+func TestExtract(t *testing.T) {
+	blob := ocitest.Layer(true, file{Name: "./bin/"}, file{Name: "./bin/tool", Body: "0123456789", Mode: 0o755})
+	var buf bytes.Buffer
+	n, err := Extract(bytes.NewReader(blob), "/bin/tool", &buf)
+	if err != nil || n != 10 || buf.String() != "0123456789" {
+		t.Fatalf("extract: %d %q %v", n, buf.String(), err)
+	}
+	if _, err := Extract(bytes.NewReader(blob), "bin/nope", &buf); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing: %v", err)
+	}
+	if _, err := Extract(bytes.NewReader(blob[:len(blob)/2]), "bin/tool", &buf); err == nil {
+		t.Error("cut blob: no error")
+	}
+	if _, err := Extract(bytes.NewReader(blob), "bin/tool", failingWriter{}); err == nil {
+		t.Error("failing writer: no error")
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
 func TestMerge(t *testing.T) {
 	base := read(t, 0, Options{},
 		file{Name: "etc/"}, file{Name: "etc/passwd", Body: "root"}, file{Name: "etc/shadow", Body: "x"},

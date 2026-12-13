@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -144,7 +145,7 @@ func (v *filesView) hints() []hint {
 	if v.flat {
 		all = "directories"
 	}
-	return []hint{{"enter", "open"}, {"a", all}, {"c", "copy path"}}
+	return []hint{{"enter", "open"}, {"a", all}, {"c", "copy path"}, {keys.Save.Help().Key, "save"}}
 }
 
 func (v *filesView) setFilter(f string) { v.list.setFilter(f) }
@@ -366,24 +367,37 @@ func (v *filesView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 		if sel, ok := v.list.selected(); ok {
 			return v.open(sel)
 		}
+	case key.Matches(msg, keys.Save):
+		if sel, ok := v.list.selected(); ok {
+			return v.save(sel)
+		}
 	default:
 		v.list.update(msg)
 	}
 	return nil
 }
 
-func (v *filesView) open(sel layers.Entry) tea.Cmd {
-	target := sel
-	if sel.Type == layers.Symlink || sel.Type == layers.Hardlink {
-		t, ok := v.tree.Resolve(sel.Path)
-		if !ok {
-			where := "in this image"
-			if !v.merged {
-				where = "in this layer"
-			}
-			return flash(flashWarn, "/%s links to %s, which is not %s", sel.Path, sel.Link, where)
+// resolve follows a link to the entry it names; the command explains a
+// link that leads nowhere.
+func (v *filesView) resolve(sel layers.Entry) (layers.Entry, tea.Cmd) {
+	if sel.Type != layers.Symlink && sel.Type != layers.Hardlink {
+		return sel, nil
+	}
+	t, ok := v.tree.Resolve(sel.Path)
+	if !ok {
+		where := "in this image"
+		if !v.merged {
+			where = "in this layer"
 		}
-		target = t
+		return t, flash(flashWarn, "/%s links to %s, which is not %s", sel.Path, sel.Link, where)
+	}
+	return t, nil
+}
+
+func (v *filesView) open(sel layers.Entry) tea.Cmd {
+	target, cmd := v.resolve(sel)
+	if cmd != nil {
+		return cmd
 	}
 	switch target.Type {
 	case layers.Dir, layers.OpaqueDir:
@@ -409,14 +423,45 @@ func (v *filesView) open(sel layers.Entry) tea.Cmd {
 	return push(newLayerFileView(v.repo, v.layers[target.Layer], v.nums[target.Layer], target.Path))
 }
 
+// save offers the selected file to save, read from its layer again unless
+// beagle kept it.
+func (v *filesView) save(sel layers.Entry) tea.Cmd {
+	target, cmd := v.resolve(sel)
+	switch {
+	case cmd != nil:
+		return cmd
+	case target.IsDir():
+		return flash(flashWarn, "Only files can be saved, /%s is a directory", target.Path)
+	case target.Type == layers.Whiteout:
+		return flash(flashInfo, "This layer deletes /%s", target.Path)
+	case target.Type != layers.File:
+		return flash(flashWarn, "/%s is a %s, not a file", target.Path, specialKind(target.Mode))
+	}
+	what, name := "/"+target.Path, cmp.Or(safeFileName(path.Base(target.Path)), "file")
+	if data, ok := v.contents[target.Layer][target.Path]; ok {
+		return askSave(saveBytes(what, name, data))
+	}
+	repo, desc, file := v.repo, v.layers[target.Layer], target.Path
+	return askSave(saveRequest{what: what, name: name, size: target.Size, write: func(ctx context.Context, e *env, w io.Writer) error {
+		rc, err := e.client.OpenBlob(ctx, repo, desc)
+		if err != nil {
+			return err
+		}
+		defer rc.Close()
+		_, err = layers.Extract(rc, file, w)
+		return err
+	}})
+}
+
 // newLayerFileView reads a file from its layer again: the layer is read up
 // to the file, however large it is.
 func newLayerFileView(repo string, desc ocispec.Descriptor, num int, name string) *rawView {
 	return &rawView{
-		name:    "raw",
-		label:   "/" + name,
-		long:    true,
-		waiting: fmt.Sprintf("Reading /%s from layer %d (%s)…", name, num, humanSize(desc.Size)),
+		name:     "raw",
+		label:    "/" + name,
+		filename: safeFileName(path.Base(name)),
+		long:     true,
+		waiting:  fmt.Sprintf("Reading /%s from layer %d (%s)…", name, num, humanSize(desc.Size)),
 		load: func(ctx context.Context, e *env) ([]byte, error) {
 			rc, err := e.client.OpenBlob(ctx, repo, desc)
 			if err != nil {

@@ -501,6 +501,13 @@ func TestOpenBlob(t *testing.T) {
 			t.Errorf("size %d: no error", size)
 		}
 	}
+	// Manifests come from the manifests endpoint.
+	m := ocispec.Manifest{MediaType: ocispec.MediaTypeImageManifest, Config: desc}
+	m.SchemaVersion = 2
+	md := r.PushManifest("demo/blob", "v1", ocispec.MediaTypeImageManifest, m)
+	if got, err := read(md); err != nil || !strings.Contains(string(got), desc.Digest.String()) {
+		t.Errorf("manifest: %s, %v", got, err)
+	}
 	tampered := r.PushTampered("demo/blob", ocispec.MediaTypeImageLayer, []byte("original data"), []byte("tampered data"))
 	if _, err := read(tampered); err == nil || !strings.Contains(err.Error(), "digest") {
 		t.Errorf("tampered blob: %v", err)
