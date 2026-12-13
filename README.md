@@ -61,6 +61,8 @@ anything in a registry, and writes local files only when you save something.
 - k9s-style navigation: `:` commands, `/` filter, breadcrumbs, `esc` to go back
 - Save what you look at with `p`: a layer, a manifest, an SBOM, a Helm chart or
   its `values.yaml`, or a single file from an image, checked against its digest
+- Save a whole artifact with its signatures, SBOMs and attestations as an OCI
+  image layout, with `P` or `beagle pull`, for `oras`, `skopeo` and air-gapped copies
 - Script mode: `beagle ls` prints repositories, tags (with signatures and
   attachments) and manifests as a table or JSON
 - Contexts in a config file like kubeconfig (`:ctx`), with signature policies per
@@ -179,6 +181,7 @@ beagle localhost:5050/demo/app:v1.0.0     # open a manifest directly
 beagle --context prod library/nginx       # a repository in the registry of a context
 
 beagle ls ghcr.io/oras-project/oras       # print the tag list instead, see below
+beagle pull ghcr.io/oras-project/oras:v1.2.0  # save it as an OCI image layout, see below
 ```
 
 | Flag           | Description                                           |
@@ -230,6 +233,39 @@ only keeps it if the content matches. It never overwrites a file, sets no
 permission beyond `rw-r--r--` and removes what a save in progress wrote if
 you quit; with saves in progress, `q` asks first. The status line shows the
 progress.
+
+### OCI image layouts (`P`, `beagle pull`)
+
+`P` in the tag list or a manifest saves the whole artifact as an [OCI image
+layout](https://github.com/opencontainers/image-spec/blob/main/image-layout.md):
+the manifest with every platform, config and layer, and everything attached
+to it, as beagle shows it in the referrer tree: referrers (recursively, so
+an SBOM's signature too) and cosign's legacy `.sig`/`.att`/`.sbom` tags,
+which keep their tag names. `P` on a platform manifest (`enter` on it in an
+index) saves just that platform. The prompt works as for `p`; the target is
+a new or empty directory, or a layout that already exists, which beagle adds
+to.
+
+`beagle pull` does the same without the TUI:
+
+```sh
+beagle pull ghcr.io/oras-project/oras:v1.2.0                 # into ./oras-v1.2.0
+beagle pull -o k8s --platform linux/arm64 registry.k8s.io/kube-apiserver:v1.32.0
+beagle pull --no-referrers --context prod library/app@sha256:…
+```
+
+The layout is what other tools read, for example to inspect it offline or
+copy it into another (air-gapped) registry:
+
+```sh
+oras discover --oci-layout oras-v1.2.0:v1.2.0
+oras cp -r --from-oci-layout oras-v1.2.0:v1.2.0 registry.internal/oras:v1.2.0
+skopeo copy oci:oras-v1.2.0:v1.2.0 docker-daemon:oras:v1.2.0
+```
+
+Every blob and manifest is checked against its digest before it is stored,
+and a layout stays consistent if saving stops halfway; a directory beagle
+created for a save that fails or is cancelled is removed again.
 
 ### Script mode (`beagle ls`)
 
@@ -634,6 +670,7 @@ for them.
 | `c`              | Copy the reference to the clipboard (OSC 52)        |
 | `C`              | Pick a ready-made command (`docker pull`, `helm install`, `cosign verify`, …) and copy it |
 | `p`              | Save the selected layer, manifest or file, or the content shown, to a file |
+| `P`              | Save the tag or manifest with everything attached as an OCI image layout |
 | `a`              | Show/hide `sha256-*` tags (hidden at first), findings resolved by VEX, or all paths in the file browser |
 | `o`              | Sort tags: registry order / version / newest / name |
 | `t`              | Show times as timestamps / age                      |
@@ -736,8 +773,8 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
 9. Script mode without the TUI: done for `beagle ls` (repositories, tags,
    manifests; table or JSON); referrer trees and `beagle verify` to come
 10. Delete / copy / tag operations behind an explicit read-write mode
-11. Downloads: single parts with `p`: done; whole artifacts as an OCI image
-    layout with their referrers, also as `beagle pull`, to come
+11. Downloads: single parts with `p` and whole artifacts with their
+    referrers as an OCI image layout (`P`, `beagle pull`): done
 
 ## Contributing
 

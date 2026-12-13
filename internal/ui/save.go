@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,6 +34,9 @@ type saveRequest struct {
 	// write writes the content to w. Content from the registry is checked
 	// against its digest; write fails if it does not match.
 	write func(ctx context.Context, e *env, w io.Writer) error
+	// layout, instead of write, saves into the OCI image layout in dir and
+	// sums up what it saved.
+	layout func(ctx context.Context, e *env, dir string, progress *atomic.Int64) (string, error)
 }
 
 type saveAskMsg struct{ req saveRequest }
@@ -53,7 +57,9 @@ type savedMsg struct {
 	d    *download
 	path string
 	n    int64
-	err  error
+	// detail replaces the size in the message, e.g. for a layout.
+	detail string
+	err    error
 }
 
 // saveBytes saves content beagle read already.
@@ -75,6 +81,35 @@ func saveBlob(repo, what, name string, desc ocispec.Descriptor) saveRequest {
 		_, err = io.Copy(w, rc)
 		return err
 	}}
+}
+
+// saveLayout saves the manifest at reference with everything it references
+// and its attachments as an OCI image layout.
+func saveLayout(repo, reference string) saveRequest {
+	name := path.Base(repo) + "-" + reference
+	if alg, enc, ok := strings.Cut(reference, ":"); ok && len(enc) > 12 {
+		name = path.Base(repo) + "-" + alg + "-" + enc[:12]
+	}
+	return saveRequest{
+		what: refString(repo, reference) + " as an OCI layout",
+		name: cmp.Or(safeFileName(name), "layout"),
+		size: -1,
+		layout: func(ctx context.Context, e *env, dir string, progress *atomic.Int64) (string, error) {
+			res, err := e.client.SaveLayout(ctx, repo, reference, dir, oci.LayoutOptions{Referrers: true, Progress: progress})
+			if err != nil {
+				return "", err
+			}
+			attachments := fmt.Sprintf("%d attachments", res.Referrers)
+			if res.Referrers == 1 {
+				attachments = "1 attachment"
+			}
+			detail := fmt.Sprintf("with %s, %s read", attachments, humanSize(progress.Load()))
+			if n := len(res.Warnings); n > 0 {
+				detail += fmt.Sprintf("; %d attachment lists could not be read", n)
+			}
+			return detail, nil
+		},
+	}
 }
 
 // blobFileName suggests a file name for a blob or manifest: its title
@@ -212,9 +247,10 @@ func suggestedPath(name string) string {
 // errExists is the error for a file that is there already.
 var errExists = errors.New("exists, not overwritten")
 
-// partials holds the temporary files of saves in progress, so they can be
-// removed if beagle quits before they finish.
-var partials sync.Map
+// partials holds the temporary files of saves in progress, and
+// partialDirs the layout directories they created, so they can be removed
+// if beagle quits before they finish.
+var partials, partialDirs sync.Map
 
 // RemovePartialFiles removes what saves in progress have written so far.
 // main calls it after the TUI ends.
@@ -224,6 +260,30 @@ func RemovePartialFiles() {
 		partials.Delete(k)
 		return true
 	})
+	partialDirs.Range(func(k, _ any) bool {
+		os.RemoveAll(k.(string))
+		partialDirs.Delete(k)
+		return true
+	})
+}
+
+// layoutTarget is saveTarget for a layout: a directory that is empty or a
+// layout already is the target itself, any other one gets the suggested
+// name inside it.
+func layoutTarget(input, name string) (string, error) {
+	p := strings.TrimSpace(input)
+	if p != "" && !strings.HasSuffix(p, "/") && !strings.HasSuffix(p, string(filepath.Separator)) {
+		expanded, err := saveTarget(p+string(filepath.Separator), ".")
+		if err != nil {
+			return "", err
+		}
+		if fi, err := os.Stat(expanded); err == nil && fi.IsDir() {
+			if entries, err := os.ReadDir(expanded); oci.IsLayout(expanded) || (err == nil && len(entries) == 0) {
+				return expanded, nil
+			}
+		}
+	}
+	return saveTarget(input, name)
 }
 
 // writeNewFile writes a file that does not exist yet: write goes to a
@@ -299,19 +359,44 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 
 // startSave saves the pending request to what the user typed.
 func (a *App) startSave(req saveRequest, input string) tea.Cmd {
-	target, err := saveTarget(input, req.name)
+	targetOf := saveTarget
+	if req.layout != nil {
+		targetOf = layoutTarget
+	}
+	target, err := targetOf(input, req.name)
 	if err != nil {
 		return flashErr(err)
 	}
 	d := &download{what: req.what, size: req.size}
 	a.downloads = append(a.downloads, d)
 	ctx, e := a.env.ctx, a.env
+	if req.layout != nil {
+		return func() tea.Msg { return saveLayoutTo(ctx, e, req, d, target) }
+	}
 	return func() tea.Msg {
 		n, err := writeNewFile(target, func(w io.Writer) error {
 			return req.write(ctx, e, &countingWriter{w: w, progress: &d.written})
 		})
 		return savedMsg{d: d, path: target, n: n, err: err}
 	}
+}
+
+// saveLayoutTo runs a layout save; a directory it created goes again if
+// saving fails.
+func saveLayoutTo(ctx context.Context, e *env, req saveRequest, d *download, dir string) savedMsg {
+	created, err := oci.PrepareLayout(dir)
+	if err != nil {
+		return savedMsg{d: d, path: dir, err: err}
+	}
+	if created {
+		partialDirs.Store(dir, true)
+		defer partialDirs.Delete(dir)
+	}
+	detail, err := req.layout(ctx, e, dir, &d.written)
+	if err != nil && created {
+		os.RemoveAll(dir)
+	}
+	return savedMsg{d: d, path: dir, n: d.written.Load(), detail: detail, err: err}
 }
 
 // saved ends a save.
@@ -331,7 +416,14 @@ func (a *App) saved(msg savedMsg) tea.Cmd {
 	case errors.Is(msg.err, errExists):
 		text = fmt.Sprintf("Saving %s failed: %s %v", msg.d.what, p, errExists)
 	case msg.err != nil:
-		text = fmt.Sprintf("Saving %s failed: %v", msg.d.what, msg.err)
+		// Errors name the path in full; ~ keeps the reason on the line.
+		reason := strings.ReplaceAll(msg.err.Error(), msg.path, p)
+		if dir := filepath.Dir(msg.path); dir != string(filepath.Separator) {
+			reason = strings.ReplaceAll(reason, dir+string(filepath.Separator), homePath(dir)+string(filepath.Separator))
+		}
+		text = fmt.Sprintf("Saving %s failed: %s", msg.d.what, reason)
+	case msg.detail != "":
+		text, level = fmt.Sprintf("Saved %s to %s (%s)", msg.d.what, p, msg.detail), flashInfo
 	default:
 		text, level = fmt.Sprintf("Saved %s to %s (%s)", msg.d.what, p, humanSize(msg.n)), flashInfo
 	}

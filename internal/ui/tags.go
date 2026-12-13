@@ -590,6 +590,8 @@ func (v *tagsView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 		return flash(flashInfo, "Copied %s", ref)
 	case key.Matches(msg, keys.Commands):
 		return push(newCommandsView(v.repo, t.name, desc, ""))
+	case key.Matches(msg, keys.SaveAll):
+		return askSave(saveLayout(v.repo, t.name))
 	case key.Matches(msg, keys.Mark):
 		was := t.marked
 		for _, it := range v.all {
