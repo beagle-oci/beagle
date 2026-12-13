@@ -1,6 +1,10 @@
 package ui
 
-import "github.com/charmbracelet/bubbles/key"
+import (
+	"strings"
+
+	"github.com/charmbracelet/bubbles/key"
+)
 
 type keyMap struct {
 	Quit      key.Binding
@@ -28,6 +32,7 @@ type keyMap struct {
 	Copy      key.Binding
 	Commands  key.Binding
 	Save      key.Binding
+	SaveAll   key.Binding
 	View      key.Binding
 	Files     key.Binding
 	NextTable key.Binding
@@ -64,6 +69,7 @@ var keys = keyMap{
 	Copy:      key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "copy reference")),
 	Commands:  key.NewBinding(key.WithKeys("C"), key.WithHelp("C", "copy a command")),
 	Save:      key.NewBinding(key.WithKeys("p"), key.WithHelp("p", "save to a file")),
+	SaveAll:   key.NewBinding(key.WithKeys("P"), key.WithHelp("P", "save as an OCI layout")),
 	View:      key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "view content (SBOM, report, chart)")),
 	Files:     key.NewBinding(key.WithKeys("f"), key.WithHelp("f", "files of an image")),
 	NextTable: key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next table (shift+tab: previous)")),
@@ -92,11 +98,13 @@ func copyHint() hint {
 	return hint{keys.Copy.Help().Key + "/" + keys.Commands.Help().Key, "copy reference / a command"}
 }
 
-// copySaveHint adds p to copyHint in the help, which has no room for one
-// more line.
+// copySaveHint adds p and P to copyHint in the help, which has no room for
+// one more line.
 func copySaveHint() hint {
-	h := copyHint()
-	return hint{h.key + "/" + keys.Save.Help().Key, h.desc + " / save"}
+	return hint{
+		strings.Join([]string{keys.Copy.Help().Key, keys.Commands.Help().Key, keys.Save.Help().Key, keys.SaveAll.Help().Key}, "/"),
+		"copy ref / command · save / OCI layout",
+	}
 }
 
 func hintOf(b key.Binding) hint {

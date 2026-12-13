@@ -14,6 +14,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"github.com/beagle-oci/beagle/internal/content"
+	"github.com/beagle-oci/beagle/internal/oci/ocitest"
 )
 
 // inTempDir runs the test in an empty directory, where saves land, which
@@ -43,7 +44,7 @@ func TestSaveFromManifest(t *testing.T) {
 	r, _ := filesRegistry(t)
 	h := newHarness(t, r, Options{})
 	h.command("open demo/files:v1")
-	s := h.expect("manifest", "<p>", "save")
+	s := h.expect("manifest", "<p/P>", "save / OCI layout")
 	if !strings.Contains(s, "layer 1") {
 		t.Fatalf("no layers:\n%s", s)
 	}
@@ -87,7 +88,7 @@ func TestSaveFromManifest(t *testing.T) {
 	h.key("p", "ctrl+u")
 	h.typeText(filepath.Join(dir, "missing", "x"))
 	h.key("enter")
-	h.expect("no such directory", "Saving layer 2 failed: ")
+	h.expect("no such directory", "Saving layer 2 failed: open ~/missing/.beagle-")
 
 	// The raw manifest saves as JSON.
 	h.key("y")
@@ -407,5 +408,94 @@ func TestWriteNewFile(t *testing.T) {
 		return os.WriteFile(filepath.Join(dir, "g"), []byte("theirs"), 0o644)
 	}); err == nil || readFile(t, "g") != "theirs" {
 		t.Errorf("rename race: %v", err)
+	}
+}
+
+func TestSaveLayout(t *testing.T) {
+	dir := inTempDir(t)
+	r := ocitest.New()
+	f := ocitest.Seed(r)
+	r.Tag(f.Repo, "gone", digest.Digest("sha256:"+strings.Repeat("0", 64)))
+	h := newHarness(t, r, Options{Repository: f.Repo})
+	h.filter("v1.0.0")
+	h.key("P")
+	h.expect("prompt", "save demo/app:v1.0.0 as an OCI layout to: ~/app-v1.0.0")
+	h.key("enter")
+	h.expect("saved", "Saved demo/app:v1.0.0 as an OCI layout to ~/app-v1.0.0 (with 6 attachments, ")
+	for _, d := range []ocispec.Descriptor{f.Index, f.ARM64, f.Notation, f.CosignSig} {
+		if _, err := os.Stat(filepath.Join(dir, "app-v1.0.0", "blobs", "sha256", d.Digest.Encoded())); err != nil {
+			t.Errorf("%s missing: %v", d.Digest, err)
+		}
+	}
+
+	// A layout can be added to; another directory gets the layout inside.
+	h.key("P", "ctrl+u")
+	h.typeText("~/app-v1.0.0")
+	h.key("enter")
+	h.expect("added", "Saved demo/app:v1.0.0 as an OCI layout to ~/app-v1.0.0 (")
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.key("P", "ctrl+u")
+	h.typeText(dir)
+	h.key("enter")
+	if _, err := os.Stat(filepath.Join(dir, "app-v1.0.0", "index.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	// A failed save leaves no directory behind.
+	h.key("esc")
+	h.filter("gone")
+	h.key("P", "enter")
+	h.expect("failed", "Saving demo/app:gone as an OCI layout failed: ")
+	if _, err := os.Stat(filepath.Join(dir, "app-gone")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("app-gone left behind: %v", err)
+	}
+	// Files are not taken for layouts.
+	h.key("esc")
+	h.filter("v1.0.0")
+	h.key("P", "ctrl+u")
+	h.typeText("notes.txt")
+	h.key("enter")
+	h.expect("file", "Saving demo/app:v1.0.0 as an OCI layout failed: ~/notes.txt exists and is no directory")
+
+	// From a manifest, a digest makes the name.
+	h.command("open demo/app@" + f.ARM64.Digest.String())
+	h.key("P")
+	h.expect("digest", "to: ~/app-sha256-"+f.ARM64.Digest.Encoded()[:12])
+}
+
+func TestRemovePartialDirs(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "layout")
+	if err := os.MkdirAll(filepath.Join(dir, "blobs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	partialDirs.Store(dir, true)
+	RemovePartialFiles()
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("left behind: %v", err)
+	}
+}
+
+func TestLayoutTarget(t *testing.T) {
+	dir := inTempDir(t)
+	for _, d := range []string{"empty", "full", "layout"} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "full", "x"), nil, 0o644)
+	os.WriteFile(filepath.Join(dir, "layout", "oci-layout"), []byte(`{"imageLayoutVersion":"1.0.0"}`), 0o644)
+	for in, want := range map[string]string{
+		"":         filepath.Join(dir, "app-v1"),
+		"new":      filepath.Join(dir, "new"),
+		"empty":    filepath.Join(dir, "empty"),
+		"empty/":   filepath.Join(dir, "empty", "app-v1"),
+		"full":     filepath.Join(dir, "full", "app-v1"),
+		"~/layout": filepath.Join(dir, "layout"),
+	} {
+		if got, err := layoutTarget(in, "app-v1"); err != nil || got != want {
+			t.Errorf("layoutTarget(%q) = %q, %v, want %q", in, got, err, want)
+		}
 	}
 }

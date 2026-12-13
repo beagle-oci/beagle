@@ -56,6 +56,7 @@ Usage:
   beagle [flags] --context <name> [<repository>[:<tag>|@<digest>]]
   beagle [flags]                      (the current-context of the config file)
   beagle ls [flags] <target>          (print instead of browsing, see beagle ls -h)
+  beagle pull [flags] <target>        (save as an OCI image layout, see beagle pull -h)
 
 On Harbor, beagle lists projects via the Harbor API (no admin rights needed).
 On GHCR and Docker Hub, it lists the repositories of a user or organization
@@ -78,8 +79,13 @@ Flags:
 `
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "ls" {
-		os.Exit(list(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "ls":
+			os.Exit(list(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+		case "pull":
+			os.Exit(pull(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+		}
 	}
 	opts, err := setup(os.Args[1:], os.Stdout, os.Stderr)
 	if errors.Is(err, errDone) {

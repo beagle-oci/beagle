@@ -65,6 +65,7 @@ listens there and answers with `403 Forbidden`.
 CONTRIBUTING.md      contributor guide; keep it in sync with the rules in this file
 cmd/beagle/          CLI entry point: flags + config contexts → settings, connect (ping, Harbor, GHCR, verifier), start TUI
   ls.go              beagle ls: the same flags and connect, then internal/report instead of the TUI
+  pull.go            beagle pull: oci.PrepareLayout + Client.SaveLayout, progress on a terminal
 internal/config/     config file (YAML): contexts, signature policies, aliases, skin; target and pattern parsing
 internal/meta/       vendor tag metadata types + Provider interface (push/pull, scans), Lister (repositories by namespace)
 internal/harbor/     Harbor v2.0 API client (detection, projects, repositories, artifacts), stdlib only
@@ -77,6 +78,7 @@ internal/oci/        registry access (wraps oras-go v2), no UI code
   subjecttag.go      cosign legacy tags and referrers tag schema (sha256-<hex>[.sig])
   tree.go            ReferrerTree: recursive referrers + cosign tags + index platforms
   details.go         Attachments (signature formats and refs, attached kinds) and Created (build time)
+  layout.go          PrepareLayout, SaveLayout: an artifact with its referrers into an OCI image layout
   ocitest/           in-memory registry (+ fake Harbor, Docker Hub and GitHub APIs) and fixtures for tests
 internal/content/    parses SBOMs, provenance, scan reports and VEX into tables, no UI code
   content.go         Document model (fields + tables), Parse (unwraps bundles, DSSE, in-toto statements), generic predicates
@@ -344,7 +346,17 @@ install.sh           curl | sh installer for GitHub release binaries
   `suggestedPath` (working directory, home as `~`, see `homePath`), and the
   result stays `savedFlashDuration`. Quitting with saves in
   progress asks first (`App.quit`), and main calls `RemovePartialFiles`.
-  `p` shares the help line with `c/C` (`copySaveHint`).
+  `p` and `P` share the help line with `c/C` (`copySaveHint`).
+- OCI layouts (`P`, `beagle pull`): `oci.PrepareLayout` accepts a new or
+  empty directory or an existing layout (`created` says the caller may
+  remove it again on failure); `Client.SaveLayout` copies with oras-go
+  (`oras.Copy`/`CopyGraph` into `content/oci`, which verifies digests and
+  lists every manifest in index.json), then copies every referrer and
+  cosign tag of `ReferrerTree`, tagging cosign tags with their names. A
+  digest reference gets no name in the layout. In the TUI, `saveLayout`
+  is a `saveRequest` with `layout` instead of `write`; `layoutTarget`
+  picks the directory and `saveLayoutTo` removes a directory it created if
+  saving fails (`partialDirs` on quit).
 - Script mode: `main` hands `beagle ls …` to `list` (ls.go) before the TUI's
   `setup`. Both use `newFlags` and `cliFlags.parse`, which accepts flags
   after the target (`parseArgs`), and `connect`. The level follows the
