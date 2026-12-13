@@ -5,8 +5,9 @@ LDFLAGS := -s -w -X main.version=$(VERSION)
 REGISTRY  ?= localhost:5050
 DEMO_REPO ?= demo/app
 OLAREG   := github.com/olareg/olareg/cmd/olareg@v0.2.2
+GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
-.PHONY: all build install run run-demo test test-race cover cover-html lint golangci fmt tidy registry registry-noreferrers seed demo-gif clean
+.PHONY: all build install run run-demo test test-race cover cover-html lint golangci vulncheck fmt tidy registry registry-noreferrers seed demo-gif clean
 
 all: lint test build
 
@@ -40,6 +41,9 @@ lint: ## go vet + gofmt check
 
 golangci: ## Run golangci-lint (must be built with Go >= 1.27)
 	golangci-lint run
+
+vulncheck: ## Report known vulnerabilities in the code beagle calls (needs network)
+	go run $(GOVULNCHECK) ./...
 
 fmt: ## Format all Go files
 	gofmt -w .

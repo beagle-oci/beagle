@@ -28,6 +28,10 @@ jobs:
       - name: Test
         run: go test ./...
 
+      # No release with a known vulnerability in code beagle calls.
+      - name: Vulnerability check
+        run: make vulncheck
+
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
