@@ -87,6 +87,8 @@ func main() {
 	}
 	if err == nil {
 		_, err = tea.NewProgram(ui.New(opts), tea.WithAltScreen()).Run()
+		// Saves cancelled by quitting leave temporary files behind.
+		ui.RemovePartialFiles()
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "beagle:", err)

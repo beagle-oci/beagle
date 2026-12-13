@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -243,6 +244,23 @@ func (v *documentView) openFile(row content.Row) tea.Cmd {
 	return push(sub)
 }
 
+// save offers to save the selected file of a chart, the file the current
+// table shows (values.yaml) or the layer the document came from.
+func (v *documentView) save() tea.Cmd {
+	if row, ok := v.list.selected(); ok && row.Content != nil {
+		name := row.Cells[0]
+		return askSave(saveBytes(name, cmp.Or(safeFileName(path.Base(name)), "file"), row.Content))
+	}
+	if t := v.current(); t.Source != nil {
+		return askSave(saveBytes(t.SourceName, cmp.Or(safeFileName(t.SourceName), "content"), t.Source))
+	}
+	if p, ok := v.part(); ok && p.layer.Digest != "" {
+		what := cmp.Or(p.doc.Type, "document")
+		return askSave(saveBlob(v.repo, what, blobFileName(v.repo, "", "", p.layer), p.layer))
+	}
+	return flash(flashInfo, "There is no file behind this view to save")
+}
+
 // resolved counts the findings of the current table that VEX resolves.
 func (v *documentView) resolved() int {
 	n := 0
@@ -433,6 +451,8 @@ func (v *documentView) update(e *env, msg tea.Msg) tea.Cmd {
 				return push(newRawBlobView(v.repo, "content", p.layer))
 			}
 			return nil
+		case key.Matches(msg, keys.Save):
+			return v.save()
 		case key.Matches(msg, keys.Copy):
 			row, ok := v.list.selected()
 			if !ok || row.Copy == "" {

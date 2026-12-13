@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -63,6 +64,7 @@ const (
 	modeNone inputMode = iota
 	modeCommand
 	modeFilter
+	modeSave
 )
 
 // chrome is the number of lines used around the main frame:
@@ -70,6 +72,10 @@ const (
 const chrome = 3
 
 const flashDuration = 4 * time.Second
+
+// savedFlashDuration keeps the result of a save, with the path of the file,
+// on screen longer than other messages.
+const savedFlashDuration = 15 * time.Second
 
 // App is the root Bubble Tea model.
 type App struct {
@@ -95,6 +101,12 @@ type App struct {
 	flashText  string
 	flashLevel flashLevel
 	flashSeq   int
+
+	// pending is what the save prompt saves; downloads are the saves in
+	// progress. quitArmed is set after q warned that they would be cancelled.
+	pending   saveRequest
+	downloads []*download
+	quitArmed bool
 }
 
 // New creates the app.
@@ -245,7 +257,7 @@ func (a *App) truncate(n int) {
 }
 
 func (a *App) anyLoading() bool {
-	if a.switching != "" {
+	if a.switching != "" || len(a.downloads) > 0 {
 		return true
 	}
 	for _, v := range a.stack {
@@ -285,15 +297,19 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = a.pushView(msg.v)
 	case popMsg:
 		a.pop()
+	case saveAskMsg:
+		cmd = a.askSave(msg.req)
+	case savedMsg:
+		cmd = a.saved(msg)
 	case switchContextMsg:
 		cmd = a.switchContext(msg.name)
 	case contextSwitchedMsg:
 		cmd = a.contextSwitched(msg)
 	case flashMsg:
 		a.flashSeq++
-		a.flashText, a.flashLevel = msg.text, msg.level
+		a.flashText, a.flashLevel = sanitize(msg.text, false), msg.level
 		seq := a.flashSeq
-		cmd = tea.Tick(flashDuration, func(time.Time) tea.Msg { return clearFlashMsg{seq: seq} })
+		cmd = tea.Tick(cmp.Or(msg.duration, flashDuration), func(time.Time) tea.Msg { return clearFlashMsg{seq: seq} })
 	case clearFlashMsg:
 		if msg.seq == a.flashSeq {
 			a.flashText = ""
@@ -372,12 +388,37 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 			return nil, false
 		}
 		if len(a.stack) == 1 {
-			return nil, true
+			return a.quit()
 		}
 		a.pop()
 		return nil, false
 	}
 	return top.update(a.env, msg), false
+}
+
+// quit quits, unless saves are in progress: then the first q only warns
+// that quitting cancels them.
+func (a *App) quit() (tea.Cmd, bool) {
+	if len(a.downloads) > 0 && !a.quitArmed {
+		a.quitArmed = true
+		return flash(flashWarn, "Saving is in progress: q again quits and cancels it"), false
+	}
+	return nil, true
+}
+
+// askSave opens the prompt for where to save req.
+func (a *App) askSave(req saveRequest) tea.Cmd {
+	a.pending = req
+	a.mode = modeSave
+	size := ""
+	if req.size >= 0 {
+		size = " (" + humanSize(req.size) + ")"
+	}
+	a.input.Prompt = "save " + sanitize(req.what, false) + size + " to: "
+	a.input.SetSuggestions(nil)
+	a.input.SetValue(suggestedPath(req.name))
+	a.input.CursorEnd()
+	return a.input.Focus()
 }
 
 func (a *App) handleInput(msg tea.KeyMsg) tea.Cmd {
@@ -395,8 +436,11 @@ func (a *App) handleInput(msg tea.KeyMsg) tea.Cmd {
 		mode, value := a.mode, strings.TrimSpace(a.input.Value())
 		a.mode = modeNone
 		a.input.Blur()
-		if mode == modeCommand {
+		switch mode {
+		case modeCommand:
 			return a.runCommand(value)
+		case modeSave:
+			return a.startSave(a.pending, value)
 		}
 		return nil
 	}
@@ -473,7 +517,13 @@ func (a *App) runCommand(line string) tea.Cmd {
 	switch cmd {
 	case "":
 		return nil
-	case "q", "q!", "quit", "exit":
+	case "q", "quit", "exit":
+		if _, quit := a.quit(); !quit {
+			return flash(flashWarn, "Saving is in progress: :q again quits and cancels it, :q! quits at once")
+		}
+		a.cancel()
+		return tea.Quit
+	case "q!":
 		a.cancel()
 		return tea.Quit
 	case "help", "h", "?":
@@ -717,7 +767,9 @@ func (a *App) renderStatus() string {
 		left = " " + style.Render(a.flashText)
 	}
 	right := ""
-	if a.anyLoading() {
+	if s := a.savingStatus(); s != "" {
+		right = a.spinner.View() + styleMuted.Render(" "+sanitize(s, false)+" ")
+	} else if a.anyLoading() {
 		right = a.spinner.View() + styleMuted.Render(" loading ")
 	}
 	gap := a.width - lipgloss.Width(left) - lipgloss.Width(right)

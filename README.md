@@ -15,7 +15,7 @@ manifests and, above all, see everything that is attached to an image:
 signatures, SBOMs, attestations, scan results and VEX documents, whether
 they are stored as OCI 1.1 referrers, through the referrers tag fallback or as
 legacy cosign tags. It only reads: beagle never pushes, deletes or changes
-anything in a registry.
+anything in a registry, and writes local files only when you save something.
 
 ![beagle demo: tags with signature status, the referrer tree of an image with cosign and Notation signatures, a Trivy report with VEX statements, a cosign verify command copied, the files and values of a Helm chart, two releases compared](docs/demo.gif)
 
@@ -59,6 +59,8 @@ anything in a registry.
 - Uses your Docker credentials (`docker login`, `oras login`, credential helpers) and
   never shows or logs them; read-only, it never writes to a registry
 - k9s-style navigation: `:` commands, `/` filter, breadcrumbs, `esc` to go back
+- Save what you look at with `p`: a layer, a manifest, an SBOM, a Helm chart or
+  its `values.yaml`, or a single file from an image, checked against its digest
 - Script mode: `beagle ls` prints repositories, tags (with signatures and
   attachments) and manifests as a table or JSON
 - Contexts in a config file like kubeconfig (`:ctx`), with signature policies per
@@ -201,6 +203,33 @@ case start beagle with a repository or use `:repo <name>`. On Docker Hub and
 GHCR beagle lists the repositories of a user or organization (a namespace)
 instead, see [Docker Hub](#docker-hub) and [GHCR](#ghcr). A namespace with a
 slash after it, like `docker.io/bitnami/`, is always taken as one.
+
+### Saving files
+
+`p` saves what you look at to a file. beagle asks where, suggesting a name,
+and writes nothing before you confirm with `enter` (`esc` cancels).
+
+| View | `p` saves |
+| ---- | --------- |
+| Manifest | The selected layer, config or platform manifest; a Helm chart as `name-version.tgz`, like `helm pull` |
+| Files of a layer or image | The selected file (or the file a link points to) |
+| Content (`v`) | The selected file of a chart, the `values.yaml` or `README` shown, or the SBOM, attestation or report itself |
+| Raw (`y`) | The manifest or blob shown |
+
+The prompt starts with the full path in the directory beagle was started
+in, like `~/work/layer2-6abd7574e5f6.tar.gz`, so you see where the file
+goes. Keep it, change the name or type a directory (`~/Downloads/`). The
+name comes from the title annotation where there is one, otherwise from
+the role, the digest and the media type. Names from a registry are reduced
+to a plain file name, so they cannot point elsewhere. The message with the
+path of the saved file stays for 15 seconds.
+
+What comes from the registry is checked against its digest before it
+becomes a file: beagle writes to a temporary file next to the target and
+only keeps it if the content matches. It never overwrites a file, sets no
+permission beyond `rw-r--r--` and removes what a save in progress wrote if
+you quit; with saves in progress, `q` asks first. The status line shows the
+progress.
 
 ### Script mode (`beagle ls`)
 
@@ -477,7 +506,8 @@ included.
 - modes read like `ls -l`; setuid and setgid files stand out
 
 beagle streams the layers, plain tar or gzip, keeps their file lists and
-small files in memory and writes nothing to disk. Every layer is checked
+small files in memory and writes nothing to disk unless you save a file
+with `p` (see [Saving files](#saving-files)). Every layer is checked
 against its digest. Lists stop at a million entries; zstd-compressed layers
 are not supported yet.
 
@@ -603,6 +633,7 @@ for them.
 | `s`              | Go to the subject of a referrer                     |
 | `c`              | Copy the reference to the clipboard (OSC 52)        |
 | `C`              | Pick a ready-made command (`docker pull`, `helm install`, `cosign verify`, …) and copy it |
+| `p`              | Save the selected layer, manifest or file, or the content shown, to a file |
 | `a`              | Show/hide `sha256-*` tags (hidden at first), findings resolved by VEX, or all paths in the file browser |
 | `o`              | Sort tags: registry order / version / newest / name |
 | `t`              | Show times as timestamps / age                      |
@@ -705,6 +736,8 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
 9. Script mode without the TUI: done for `beagle ls` (repositories, tags,
    manifests; table or JSON); referrer trees and `beagle verify` to come
 10. Delete / copy / tag operations behind an explicit read-write mode
+11. Downloads: single parts with `p`: done; whole artifacts as an OCI image
+    layout with their referrers, also as `beagle pull`, to come
 
 ## Contributing
 

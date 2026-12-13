@@ -43,7 +43,8 @@ conventions. It is written for both humans and AI assistants.
 
 - **Read-only.** beagle never changes a registry. Operations that write
   (push, delete, tag) need a discussion first and will live behind an
-  explicit read-write mode.
+  explicit read-write mode. Local files are written only when the user saves
+  something (`p`).
 - **Many registries.** Build on the OCI distribution spec, degrade gracefully
   when a registry lacks an API (catalog, referrers), and keep vendor APIs
   such as Harbor's optional.

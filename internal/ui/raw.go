@@ -2,9 +2,11 @@ package ui
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"strings"
 	"unicode/utf8"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"github.com/beagle-oci/beagle/internal/oci"
@@ -25,10 +28,13 @@ type rawView struct {
 	load  func(ctx context.Context, e *env) ([]byte, error)
 	// long loads have no timeout, like reading a whole layer; leaving the
 	// view cancels them. waiting replaces "Loading…" while they run.
-	long     bool
-	waiting  string
-	cancel   context.CancelFunc
-	gen      int
+	long    bool
+	waiting string
+	cancel  context.CancelFunc
+	gen     int
+	// data is what was loaded, filename the name to save it under.
+	data     []byte
+	filename string
 	content  string
 	plain    string
 	viewport viewport.Model
@@ -64,20 +70,31 @@ func newRawManifestView(repo, reference string, desc *ocispec.Descriptor) *rawVi
 	}
 }
 
+// saveName is the file name to suggest for the content: the view's own, or
+// one for a manifest from its digest.
+func (v *rawView) saveName() string {
+	if v.filename != "" {
+		return v.filename
+	}
+	return "manifest-" + digest.FromBytes(v.data).Encoded()[:12] + ".json"
+}
+
 // newRawTextView shows a file taken from content beagle read already, like
 // the values.yaml of a chart.
 func newRawTextView(name string, data []byte) *rawView {
 	return &rawView{
-		name:  "raw",
-		label: name,
-		load:  func(context.Context, *env) ([]byte, error) { return data, nil },
+		name:     "raw",
+		label:    name,
+		filename: cmp.Or(safeFileName(path.Base(name)), "content"),
+		load:     func(context.Context, *env) ([]byte, error) { return data, nil },
 	}
 }
 
 func newRawBlobView(repo, role string, desc ocispec.Descriptor) *rawView {
 	return &rawView{
-		name:  "blob",
-		label: fmt.Sprintf("%s %s", role, shortDigest(desc.Digest)),
+		name:     "blob",
+		label:    fmt.Sprintf("%s %s", role, shortDigest(desc.Digest)),
+		filename: blobFileName(repo, "", role, desc),
 		load: func(ctx context.Context, e *env) ([]byte, error) {
 			return e.client.FetchBlob(ctx, repo, desc, oci.DefaultMaxBlobSize)
 		},
@@ -89,7 +106,7 @@ func (v *rawView) title() string   { return v.name }
 func (v *rawView) subject() string { return v.label }
 
 func (v *rawView) hints() []hint {
-	return []hint{{"↑/↓", "scroll"}, {"←/→", "pan"}, {"g/G", "top/bottom"}}
+	return []hint{{"↑/↓", "scroll"}, {"←/→", "pan"}, {"g/G", "top/bottom"}, {keys.Save.Help().Key, "save"}}
 }
 
 func (v *rawView) setSize(w, h int) {
@@ -149,6 +166,7 @@ func (v *rawView) update(e *env, msg tea.Msg) tea.Cmd {
 			v.err = msg.err
 			return flashErr(msg.err)
 		}
+		v.data = msg.data
 		v.plain, v.content = formatContent(msg.data)
 		if v.ready {
 			v.viewport.SetContent(v.content)
@@ -160,6 +178,11 @@ func (v *rawView) update(e *env, msg tea.Msg) tea.Cmd {
 		case key.Matches(msg, keys.Copy):
 			copyToClipboard(v.plain)
 			return flash(flashInfo, "Copied %s to the clipboard", v.name)
+		case key.Matches(msg, keys.Save):
+			if v.data == nil {
+				return nil
+			}
+			return askSave(saveBytes(v.label, v.saveName(), v.data))
 		case key.Matches(msg, keys.Top):
 			v.viewport.GotoTop()
 		case key.Matches(msg, keys.Bottom):

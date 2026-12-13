@@ -144,6 +144,8 @@ func (h *harness) key(keys ...string) {
 			h.send(tea.KeyMsg{Type: tea.KeyTab})
 		case "shift+tab":
 			h.send(tea.KeyMsg{Type: tea.KeyShiftTab})
+		case "ctrl+u":
+			h.send(tea.KeyMsg{Type: tea.KeyCtrlU})
 		default:
 			h.send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
 		}

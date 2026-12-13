@@ -118,6 +118,8 @@ const (
 type flashMsg struct {
 	text  string
 	level flashLevel
+	// duration overrides flashDuration, for messages worth reading twice.
+	duration time.Duration
 }
 
 type clearFlashMsg struct{ seq int }

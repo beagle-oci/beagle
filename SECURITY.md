@@ -20,11 +20,15 @@ prefer otherwise.
 
 ## Scope
 
-beagle is a read-only client. Relevant issues include, for example:
+beagle is a read-only client: it never writes to a registry, and writes
+local files only when the user saves something. Relevant issues include, for
+example:
 
 - leaking registry credentials (logs, screen, clipboard, requests to other hosts)
 - following redirects or links from a registry or vendor API to unexpected hosts
 - crashes or excessive resource use caused by malicious registry responses
+- names from a registry that make a save write outside the chosen file, or
+  saved content that was not checked against its digest
 - problems in the release artifacts or the install script
 
 ## Verifying releases
