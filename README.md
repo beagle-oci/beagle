@@ -63,7 +63,8 @@ anything in a registry, and writes local files only when you save something.
 - Save a whole artifact with its signatures, SBOMs and attestations as an OCI
   image layout, with `P` or `beagle pull`, for `oras`, `skopeo` and air-gapped copies
 - Script mode: `beagle ls` prints repositories, tags (with signatures and
-  attachments) and manifests as a table or JSON
+  attachments) and manifests as a table or JSON; `beagle verify` checks the
+  signatures of an artifact for CI, with an exit status like `cosign verify`
 - Contexts in a config file like kubeconfig (`:ctx`), with signature policies per
   repository, command aliases and color skins
 
@@ -181,6 +182,7 @@ beagle --context prod library/nginx       # a repository in the registry of a co
 
 beagle ls ghcr.io/oras-project/oras       # print the tag list instead, see below
 beagle pull ghcr.io/oras-project/oras:v1.2.0  # save it as an OCI image layout, see below
+beagle verify --key cosign.pub localhost:5050/demo/app:v1.0.0  # check its signatures, see below
 ```
 
 | Flag           | Description                                           |
@@ -296,6 +298,45 @@ is 0 if everything was read, 1 if something could not be (the rest is still
 printed, with the errors on stderr) and 2 for wrong usage. Text from a
 registry is printed with control characters made visible, as in the TUI;
 JSON escapes them.
+
+### Checking signatures in CI (`beagle verify`)
+
+`beagle verify` checks every signature attached to an artifact, cosign and
+Notation, the way the TUI does, lists them and tells by its exit status
+whether the artifact is signed by someone you trust:
+
+```sh
+beagle verify --certificate-identity-regexp '^https://github.com/my-org/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/my-org/app:v1.0.0
+beagle verify --key cosign.pub localhost:5050/demo/app:v1.0.0
+beagle verify --context prod -o json library/app:1.4.2 | jq .signatures
+```
+
+```text
+Reference:     my-org/app:v1.0.0
+Digest:        sha256:7b4d4d00be0e8028db86164950285fac63eb3527e53bc6244db18dff95444659
+Trust:         Sigstore public good, signer ~^https://github.com/my-org/ (https://token.actions.githubusercontent.com)
+Result:        verified
+
+SIGNATURE            FORMAT  STATUS    SIGNER                                                                        ISSUER                                       TIME
+sha256:eb8baf25e306  cosign  verified  https://github.com/my-org/app/.github/workflows/release.yml@refs/tags/v1.0.0  https://token.actions.githubusercontent.com  2026-12-14 21:16:02
+```
+
+Like `cosign verify`, it succeeds if one signature is valid and trusted:
+made with a key you pass with `--key`, by the signer you name with
+`--certificate-identity(-regexp)` and `--certificate-oidc-issuer(-regexp)`,
+or trusted by your [Notation trust policy](#notation). A context can set all
+of these, also per repository. A valid keyless signature without an expected
+signer does not count, because anyone can sign keyless; the result then says
+who signed. To accept any signer on purpose, pass
+`--certificate-identity-regexp '.*' --certificate-oidc-issuer-regexp '.*'`,
+as with cosign.
+
+It takes the same flags and contexts as the TUI, also after the target, and
+`-o json` for scripts; a context's `no-verify` does not apply. The exit
+status is 0 if verified, 1 if not (also if the signatures could not be read
+or the trusted root is unavailable) and 2 for wrong usage.
 
 ### Config file and contexts
 
@@ -770,7 +811,7 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
 8. Layer file browser (`f`, `enter` on a layer): done for tar and gzip
    layers; zstd to come
 9. Script mode without the TUI: done for `beagle ls` (repositories, tags,
-   manifests; table or JSON); referrer trees and `beagle verify` to come
+   manifests; table or JSON) and `beagle verify`; referrer trees to come
 10. Delete / copy / tag operations behind an explicit read-write mode
 11. Downloads: single parts with `p` and whole artifacts with their
     referrers as an OCI image layout (`P`, `beagle pull`): done

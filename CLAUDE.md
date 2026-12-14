@@ -67,6 +67,7 @@ CONTRIBUTING.md      contributor guide; keep it in sync with the rules in this f
 cmd/beagle/          CLI entry point: flags + config contexts → settings, connect (ping, Harbor, GHCR, verifier), start TUI
   ls.go              beagle ls: the same flags and connect, then internal/report instead of the TUI
   pull.go            beagle pull: oci.PrepareLayout + Client.SaveLayout, progress on a terminal
+  verify.go          beagle verify: connect, then report.Verify; exit 0 only for a trusted signature
 internal/config/     config file (YAML): contexts, signature policies, aliases, skin; target and pattern parsing
 internal/meta/       vendor tag metadata types + Provider interface (push/pull, scans), Lister (repositories by namespace)
 internal/harbor/     Harbor v2.0 API client (detection, projects, repositories, artifacts), stdlib only
@@ -91,8 +92,9 @@ internal/content/    parses SBOMs, provenance, scan reports and VEX into tables,
 internal/layers/     reads layer tar archives (plain, gzip): entries, small files, Find; Merge applies
                      whiteouts; Tree indexes directories and resolves links. No UI code
 internal/compare/    compares two manifests into a content.Document (overview, platforms, layers, config)
-internal/report/     beagle ls without UI code: Repositories, Tags (details like the tag list), ReadManifest;
-                     table (output.go, control characters made visible) and JSON output
+internal/report/     beagle ls and verify without UI code: Repositories, Tags (details like the tag list),
+                     ReadManifest, Verify (verify.go); table (output.go, control characters made
+                     visible) and JSON output
 internal/tagsort/    ByVersion: tags as versions, highest first (tag list `o`, beagle ls --sort version)
 internal/sigverify/  cosign signature verification with sigstore-go (bundles, legacy .sig tags),
                      Notation with notation-go (notation.go: trust policy and trust store)
@@ -250,7 +252,8 @@ install.sh           curl | sh installer for GitHub release binaries
 - `sigverify.WithRepositoryPolicy(match, opts...)` gives matching
   repositories a verifier of their own (keys, identity) that shares the
   parent's trusted root (`sharedMaterial`); `Attached` and `Manifest` pick it
-  by repository, so callers just pass the repository.
+  by repository, so callers just pass the repository. `SourceFor` and
+  `ExpectedSigner` describe what applies to a repository.
 - Config and contexts: `internal/config` reads the YAML strictly (unknown
   keys are errors), checks it and resolves paths relative to the file. Its
   setting names match the flags. `cmd/beagle` turns a context into
@@ -372,6 +375,16 @@ install.sh           curl | sh installer for GitHub release binaries
   could not be read (the rest is printed), 2 wrong usage (`flagError`,
   `errUsage`). Warnings (incomplete lists, failed vendor APIs, attachment
   errors) go to stderr and do not change the status.
+- `beagle verify` (verify.go) shares the flags without `--no-verify`
+  (`newFlags(…, false)`) and ignores a context's `no-verify`, which config
+  allows only without other verification settings. `report.Verify` resolves
+  the reference (HEAD, no Docker Hub pull), verifies every signature of
+  `Attachments` and sets `Verified` only for a `Verified` result that is
+  trusted: `Result.Key` set, Notation (its trust policy decides), or an
+  expected signer for the repository (`Verifier.ExpectedSigner`). A valid
+  keyless signature without one is not enough, like in cosign; `Reason`
+  says so. Exit status: 0 verified, 1 not (or not readable), 2 usage. It is
+  a security gate: never let a weaker result exit 0.
 - Untrusted text: registries control names, annotations, documents and
   files. `list.refresh` (table cells), `renderSummary` and `formatContent`
   pass text through `sanitize` (`ui/safe.go`), which shows control

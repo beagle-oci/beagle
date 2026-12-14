@@ -337,6 +337,19 @@ func (v *Verifier) Source() string {
 	return src
 }
 
+// SourceFor is Source for the signatures in repo: that of its repository
+// policy, if one matches.
+func (v *Verifier) SourceFor(repo string) string { return v.forRepository(repo).Source() }
+
+// ExpectedSigner describes the signer that keyless signatures in repo must
+// come from (WithIdentity), or returns "" if any valid signature is Verified.
+func (v *Verifier) ExpectedSigner(repo string) string {
+	if id := v.forRepository(repo).identity; id != nil {
+		return id.String()
+	}
+	return ""
+}
+
 // trustedMaterial loads the trusted root the first time; v.mu must be
 // held. Failures are cached for errorRetry.
 func (v *Verifier) trustedMaterial() (root.TrustedMaterial, error) {

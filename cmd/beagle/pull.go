@@ -45,7 +45,7 @@ Flags:
 
 // pull runs beagle pull and returns the exit status.
 func pull(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	f := newFlags("beagle pull", pullUsage, stderr)
+	f := newFlags("beagle pull", pullUsage, stderr, true)
 	var output string
 	f.StringVar(&output, "o", "", "write the layout to this `dir` (default <name>-<tag> in the working directory)")
 	f.StringVar(&output, "output", "", "write the layout to this `dir` (default <name>-<tag> in the working directory)")
