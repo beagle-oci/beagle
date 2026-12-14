@@ -163,7 +163,7 @@ func parseHelmChart(data []byte) (*Document, error) {
 	}
 	var chart helmChartFile
 	if err := yaml.Unmarshal(chartYAML, &chart); err != nil {
-		return nil, fmt.Errorf("Chart.yaml: %w", err)
+		return nil, fmt.Errorf("Chart.yaml: %w", err) //nolint:staticcheck // ST1005: a file name
 	}
 	deps, depsSource := chart.Dependencies, "Chart.yaml"
 	if req, ok := texts["requirements.yaml"]; ok && len(deps) == 0 {

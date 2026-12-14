@@ -445,10 +445,10 @@ func (v *tagsView) markedTag() *tagItem {
 // build times are known.
 func (v *tagsView) compareWith(t *tagItem) tea.Cmd {
 	m := v.markedTag()
-	switch {
-	case m == nil:
+	switch m {
+	case nil:
 		return flash(flashWarn, "Mark a tag with space, then press d on another to compare them")
-	case m == t:
+	case t:
 		return flash(flashWarn, "Select another tag to compare %s with", m.name)
 	}
 	old, new := m, t

@@ -156,7 +156,7 @@ func (v *Verifier) verifyNotation(ctx context.Context, f Fetcher, repo string, s
 	}
 	// The signature names the signed manifest's media type and size too.
 	// The referrer's subject has them; otherwise ask the registry.
-	desc := ocispec.Descriptor{}
+	var desc ocispec.Descriptor
 	if m.Subject != nil && m.Subject.Digest == subject {
 		desc = ocispec.Descriptor{MediaType: m.Subject.MediaType, Digest: subject, Size: m.Subject.Size}
 	} else {
@@ -182,7 +182,7 @@ func (n *Notation) verify(ctx context.Context, repo string, subject ocispec.Desc
 		ArtifactReference:  reference,
 		SignatureMediaType: mediaType,
 	})
-	var noPolicy notation.ErrorNoApplicableTrustPolicy
+	var noPolicy notation.NoApplicableTrustPolicyError
 	if errors.As(err, &noPolicy) {
 		return res.unverified("no Notation trust policy applies to %s", n.registry+"/"+repo)
 	}

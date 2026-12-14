@@ -220,7 +220,7 @@ func parseTrivy(data []byte) (*Document, error) {
 		} `json:"Results"`
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
-		return nil, fmt.Errorf("Trivy report: %w", err)
+		return nil, fmt.Errorf("Trivy report: %w", err) //nolint:staticcheck // ST1005: a product name
 	}
 	var fs []finding
 	for _, r := range d.Results {

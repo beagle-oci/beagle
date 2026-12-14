@@ -367,7 +367,9 @@ func TestWriteNewFile(t *testing.T) {
 	}
 	// A failing write leaves nothing behind.
 	if _, err := writeNewFile(filepath.Join(dir, "b"), func(w io.Writer) error {
-		io.WriteString(w, "half")
+		if _, err := io.WriteString(w, "half"); err != nil {
+			return err
+		}
 		return errors.New("digest mismatch")
 	}); err == nil || err.Error() != "digest mismatch" {
 		t.Errorf("failing write: %v", err)
@@ -484,8 +486,11 @@ func TestLayoutTarget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	os.WriteFile(filepath.Join(dir, "full", "x"), nil, 0o644)
-	os.WriteFile(filepath.Join(dir, "layout", "oci-layout"), []byte(`{"imageLayoutVersion":"1.0.0"}`), 0o644)
+	for name, data := range map[string]string{"full/x": "", "layout/oci-layout": `{"imageLayoutVersion":"1.0.0"}`} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for in, want := range map[string]string{
 		"":         filepath.Join(dir, "app-v1"),
 		"new":      filepath.Join(dir, "new"),

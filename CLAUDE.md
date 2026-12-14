@@ -483,7 +483,11 @@ install.sh           curl | sh installer for GitHub release binaries
   demo content in `hack/seed` can shift what it shows; check the GIF.
 - Test the release config locally: `goreleaser check` and
   `goreleaser release --snapshot --clean` (output in `dist/`).
-- The `ci` workflow runs vet, gofmt and tests on pushes to `main` and on PRs.
+- The `ci` workflow runs vet, gofmt, golangci-lint and tests on pushes to
+  `main` and on PRs. golangci-lint uses `.golangci.yml` (the standard
+  linters; unchecked Close, os.Remove and fmt.Fprint* are fine) and the
+  version in ci.yml (v2.16.0), which Dependabot does not raise. Keep it at
+  0 issues; a `//nolint:<linter> // reason` needs a reason.
 - The `vulncheck` workflow runs govulncheck (`make vulncheck`) on pushes to
   `main`, on PRs and weekly; the release workflow runs it before
   GoReleaser, so no release ships a known vulnerability in code beagle

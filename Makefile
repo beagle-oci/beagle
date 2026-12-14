@@ -39,7 +39,7 @@ lint: ## go vet + gofmt check
 	go vet ./...
 	@test -z "$$(gofmt -l .)" || (echo "gofmt needed:" && gofmt -l . && exit 1)
 
-golangci: ## Run golangci-lint (must be built with Go >= 1.27)
+golangci: ## Run golangci-lint v2 with .golangci.yml (CI uses v2.16.0; must be built with Go >= 1.27)
 	golangci-lint run
 
 vulncheck: ## Report known vulnerabilities in the code beagle calls (needs network)
