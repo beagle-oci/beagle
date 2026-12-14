@@ -40,7 +40,7 @@ Flags:
 
 // list runs beagle ls and returns the exit status.
 func list(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	f := newFlags("beagle ls", lsUsage, stderr)
+	f := newFlags("beagle ls", lsUsage, stderr, true)
 	var output string
 	f.StringVar(&output, "o", report.FormatTable, "output `format`: table or json")
 	f.StringVar(&output, "output", report.FormatTable, "output `format`: table or json")

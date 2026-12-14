@@ -11,6 +11,8 @@ import (
 	"text/tabwriter"
 	"time"
 	"unicode/utf8"
+
+	"github.com/beagle-oci/beagle/internal/oci"
 )
 
 // Output formats.
@@ -151,9 +153,29 @@ func vulns(v *Vulnerabilities) string {
 	return strings.Join(parts, " ")
 }
 
+// field is a labeled line of a summary. A field without a label continues
+// the one before it.
+type field struct{ label, value string }
+
+// writeFields prints a summary, leaving out the fields without a value.
+func writeFields(w io.Writer, fields []field) error {
+	for _, f := range fields {
+		if f.value == "" {
+			continue
+		}
+		label := f.label
+		if label != "" {
+			label += ":"
+		}
+		if _, err := fmt.Fprintf(w, "%-15s%s\n", label, clean(f.value)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // WriteManifest prints a manifest as a summary followed by its entries.
 func WriteManifest(w io.Writer, m *Manifest) error {
-	type field struct{ label, value string }
 	fields := []field{
 		{"Reference", m.Repository + refSeparator(m.Reference) + m.Reference},
 		{"Digest", m.Digest},
@@ -173,17 +195,8 @@ func WriteManifest(w io.Writer, m *Manifest) error {
 		}
 		fields = append(fields, field{label, k + "=" + m.Annotations[k]})
 	}
-	for _, f := range fields {
-		if f.value == "" {
-			continue
-		}
-		label := f.label
-		if label != "" {
-			label += ":"
-		}
-		if _, err := fmt.Fprintf(w, "%-15s%s\n", label, clean(f.value)); err != nil {
-			return err
-		}
+	if err := writeFields(w, fields); err != nil {
+		return err
 	}
 	fmt.Fprintln(w)
 	return writeTable(w, []column[Entry]{
@@ -194,6 +207,60 @@ func WriteManifest(w io.Writer, m *Manifest) error {
 		{title: "SIZE", value: func(e Entry) string { return humanSize(e.Size) }},
 		{title: "TITLE", value: func(e Entry) string { return e.Title }, optional: true},
 	}, m.Entries)
+}
+
+// WriteVerifyResult prints the outcome of beagle verify: a summary and a
+// row per signature.
+func WriteVerifyResult(w io.Writer, r *VerifyResult) error {
+	result := "verified"
+	if !r.Verified {
+		result = "not verified: " + r.Reason
+	}
+	if err := writeFields(w, []field{
+		{"Reference", r.Repository + refSeparator(r.Reference) + r.Reference},
+		{"Digest", r.Digest},
+		{"Trust", r.Trust},
+		{"Result", result},
+	}); err != nil {
+		return err
+	}
+	if len(r.Signatures) == 0 {
+		return nil
+	}
+	fmt.Fprintln(w)
+	return writeTable(w, []column[SignatureResult]{
+		{title: "SIGNATURE", value: func(s SignatureResult) string { return shortSignature(s.Signature) }},
+		{title: "FORMAT", value: func(s SignatureResult) string { return s.Format }},
+		{title: "STATUS", value: func(s SignatureResult) string { return s.Status }},
+		{title: "SIGNER", value: func(s SignatureResult) string {
+			if s.Signer == "" && s.Key != "" {
+				return "key " + s.Key
+			}
+			return s.Signer
+		}},
+		{title: "ISSUER", value: func(s SignatureResult) string { return s.Issuer }, optional: true},
+		{title: "TIME", value: func(s SignatureResult) string { return timestamp(s.Time) }, optional: true},
+		{title: "REASON", value: func(s SignatureResult) string {
+			if s.Expected != "" {
+				return s.Reason + " (expected " + s.Expected + ")"
+			}
+			return s.Reason
+		}, optional: true},
+	}, r.Signatures)
+}
+
+// shortSignature shortens a signature reference: a digest, or a cosign
+// legacy tag sha256-<hex>.sig.
+func shortSignature(ref string) string {
+	st, ok := oci.ParseSubjectTag(ref)
+	if !ok {
+		return shortDigest(ref)
+	}
+	short := strings.Replace(shortDigest(st.Subject.String()), ":", "-", 1) + "…"
+	if _, suffix, found := strings.Cut(ref, "."); found {
+		short += "." + suffix
+	}
+	return short
 }
 
 func refSeparator(ref string) string {

@@ -57,6 +57,7 @@ Usage:
   beagle [flags]                      (the current-context of the config file)
   beagle ls [flags] <target>          (print instead of browsing, see beagle ls -h)
   beagle pull [flags] <target>        (save as an OCI image layout, see beagle pull -h)
+  beagle verify [flags] <target>      (check the signatures, see beagle verify -h)
 
 On Harbor, beagle lists projects via the Harbor API (no admin rights needed).
 On GHCR and Docker Hub, it lists the repositories of a user or organization
@@ -85,6 +86,8 @@ func main() {
 			os.Exit(list(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
 		case "pull":
 			os.Exit(pull(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+		case "verify":
+			os.Exit(verify(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
 		}
 	}
 	opts, err := setup(os.Args[1:], os.Stdout, os.Stderr)
@@ -182,8 +185,8 @@ type cliFlags struct {
 }
 
 // newFlags defines the shared flags; usageText precedes their defaults in
-// -h.
-func newFlags(name, usageText string, stderr io.Writer) *cliFlags {
+// -h. noVerify adds --no-verify, which beagle verify does without.
+func newFlags(name, usageText string, stderr io.Writer, noVerify bool) *cliFlags {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
@@ -201,7 +204,9 @@ func newFlags(name, usageText string, stderr io.Writer) *cliFlags {
 	fs.BoolVar(&cli.https, "https", false, "force HTTPS, even for localhost")
 	fs.BoolVar(&cli.insecure, "insecure", false, "skip TLS certificate verification")
 	fs.BoolVar(&cli.noHarbor, "no-harbor", false, "do not use the Harbor API, even if the registry is Harbor")
-	fs.BoolVar(&cli.verify.disabled, "no-verify", false, "do not verify signatures")
+	if noVerify {
+		fs.BoolVar(&cli.verify.disabled, "no-verify", false, "do not verify signatures")
+	}
 	fs.StringVar(&cli.verify.trustedRoot, "sigstore-root", "", "verify against this `trusted_root.json` instead of the Sigstore public-good instance")
 	signer := &cli.verify.signer
 	fs.Var(keyFiles{&signer.Keys}, "key", "verify key-signed cosign signatures with this public `key` file (repeatable)")
@@ -281,7 +286,7 @@ func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 // setup parses the arguments, connects to the registry and returns the UI
 // options. It does everything except starting the TUI, so it can be tested.
 func setup(args []string, stdout, stderr io.Writer) (ui.Options, error) {
-	f := newFlags("beagle", usage, stderr)
+	f := newFlags("beagle", usage, stderr, true)
 	s, cfg, err := f.parse(args, stdout)
 	if err != nil {
 		return ui.Options{}, err
