@@ -97,7 +97,6 @@ func (b *baseView) loading() bool    { return b.busy }
 func (b *baseView) setSize(w, h int) { b.width, b.height = w, h }
 func (b *baseView) count() int       { return -1 }
 func (b *baseView) subject() string  { return "" }
-func (b *baseView) hints() []hint    { return nil }
 
 // Messages exchanged between views and the app.
 

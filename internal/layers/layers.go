@@ -202,7 +202,7 @@ func entry(h *tar.Header, index int) (Entry, bool) {
 		e.Path, e.Type, e.Size = dir+strings.TrimPrefix(base, whiteoutPrefix), Whiteout, 0
 	default:
 		switch h.Typeflag {
-		case tar.TypeReg, tar.TypeRegA:
+		case tar.TypeReg: // the reader turns the old TypeRegA into TypeReg
 			e.Type = File
 		case tar.TypeDir:
 			e.Type, e.Size = Dir, 0
@@ -265,7 +265,7 @@ func withFile(r io.Reader, name string, fn func(size int64, content io.Reader) e
 		if err != nil {
 			return err
 		}
-		if found || clean(h.Name) != name || (h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeRegA) {
+		if found || clean(h.Name) != name || h.Typeflag != tar.TypeReg {
 			continue
 		}
 		found = true

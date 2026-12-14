@@ -28,7 +28,9 @@ const (
 )
 
 // ErrNoToken is returned without a token: GitHub lists packages only to
-// authenticated users.
+// authenticated users. The message is shown as it is, over three lines.
+//
+//nolint:staticcheck // ST1005: a message for the user, not for wrapping
 var ErrNoToken = fmt.Errorf("%w: GitHub lists packages only with a token.\n"+
 	"Run docker login ghcr.io with a personal access token (classic)\n"+
 	"that has the read:packages scope, or set GITHUB_TOKEN.", meta.ErrNoCredentials)
