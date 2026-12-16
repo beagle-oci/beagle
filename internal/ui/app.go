@@ -18,6 +18,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/beagle-oci/beagle/internal/find"
 	"github.com/beagle-oci/beagle/internal/harbor"
 	"github.com/beagle-oci/beagle/internal/meta"
 	"github.com/beagle-oci/beagle/internal/oci"
@@ -136,7 +137,7 @@ func (a *App) connect(opts Options) {
 		a.envCancel()
 	}
 	ctx, cancel := context.WithCancel(a.root)
-	a.env = &env{ctx: ctx, client: opts.Client, harbor: opts.Harbor, meta: opts.Metadata, lister: opts.Lister, verifier: opts.Verifier}
+	a.env = &env{ctx: ctx, client: opts.Client, harbor: opts.Harbor, meta: opts.Metadata, lister: opts.Lister, verifier: opts.Verifier, sboms: find.NewCache()}
 	a.envCancel = cancel
 }
 
@@ -454,7 +455,7 @@ func (a *App) handleInput(msg tea.KeyMsg) tea.Cmd {
 	return cmd
 }
 
-var commandNames = []string{"repos", "repo ", "open ", "referrers ", "diff ", "time", "time age", "time timestamp", "ctx", "help", "quit"}
+var commandNames = []string{"repos", "repo ", "open ", "referrers ", "diff ", "find ", "time", "time age", "time timestamp", "ctx", "help", "quit"}
 
 // builtinCommands are the commands of runCommand; aliases cannot replace them.
 var builtinCommands = map[string]bool{
@@ -462,7 +463,7 @@ var builtinCommands = map[string]bool{
 	"repos": true, "repositories": true, "catalog": true, "projects": true, "project": true, "p": true,
 	"repo": true, "tags": true, "cd": true, "open": true, "o": true, "manifest": true,
 	"referrers": true, "ref": true, "tree": true, "time": true, "times": true, "diff": true, "compare": true,
-	"ctx": true, "context": true, "contexts": true,
+	"ctx": true, "context": true, "contexts": true, "find": true,
 }
 
 func (a *App) suggestions() []string {
@@ -582,6 +583,8 @@ func (a *App) runCommand(line string) tea.Cmd {
 			sides[i] = compareRef{repo: repo, ref: ref}
 		}
 		return a.pushView(newCompareView(sides[0], sides[1]))
+	case "find":
+		return a.findCommand(arg)
 	case "ctx", "context", "contexts":
 		if arg != "" {
 			return a.switchContext(arg)

@@ -14,6 +14,11 @@ delete, tag) unless explicitly requested; when they come, they belong behind
 an explicit read-write mode. Local files are written only on an explicit
 save (`p`), never as a side effect.
 
+beagle is a **TUI first**. New features go into the TUI, as a view, a key or
+a `:` command. The subcommands `beagle ls`, `pull` and `verify` stay small
+helpers for scripts and CI; do not add new subcommands unless explicitly
+requested.
+
 ## Language
 
 The project language is **English**: code, comments, identifiers, docs,
@@ -92,6 +97,8 @@ internal/content/    parses SBOMs, provenance, scan reports and VEX into tables,
 internal/layers/     reads layer tar archives (plain, gzip): entries, small files, Find; Merge applies
                      whiteouts; Tree indexes directories and resolves links. No UI code
 internal/compare/    compares two manifests into a content.Document (overview, platforms, layers, config)
+internal/find/       :find without UI code: Query (name, purl, version prefix), Search walks repositories,
+                     the highest tags and their attached SBOMs in the background; Cache by layer digest
 internal/report/     beagle ls and verify without UI code: Repositories, Tags (details like the tag list),
                      ReadManifest, Verify (verify.go); table (output.go, control characters made
                      visible) and JSON output
@@ -111,6 +118,7 @@ internal/ui/         Bubble Tea UI
   compare.go         compare view (space + d, :diff): loads both sides, renders via documentView
   commands.go        commands view (C): ready-made docker/helm/cosign/notation/oras/crane lines to copy
   files.go           files view (f, enter on a layer): directories of a layer or a whole image
+  find.go            :find view: scope from the views on the stack, polls the Search (findTick)
   save.go            p: saveRequest, the save prompt, writeNewFile (temp file, digest checked, no overwrite)
   layout.go help.go styles.go keys.go
 hack/seed/           dev tool that pushes demo content to a registry
@@ -422,6 +430,22 @@ install.sh           curl | sh installer for GitHub release binaries
 - Flex columns are capped at their natural width (water-filling in
   `fitLayout`); the last flex column takes the remaining space. The header
   shortens long info values (down to `minInfoWidth`) before the key hints.
+- `:find` (`ui/find.go`, `internal/find`): the scope comes from the views on
+  the stack, top down: a tag list, manifest, referrer tree or document → its
+  repository; a repository list → the repositories it shows (filter
+  applied); the Harbor projects → the repositories of the projects shown,
+  except proxy caches (asking them would make Harbor ask the registries
+  they cache). `find.Search` runs in the background (4 repositories at once,
+  `requestTimeout` per step) and the view polls it with `findTickMsg` every
+  `findTick` (tests shorten it below the harness's 150ms). Per repository
+  it searches the `findTags` highest tags by `tagsort.ByVersion` (`a`: all),
+  sha256-* tags left out, each image once. SBOMs are referrers or cosign
+  `.sbom` tags of kind SBOM, attestations whose predicate type is an SBOM
+  (Sigstore bundles by annotation, cosign `.att` and BuildKit attestation
+  manifests by layer annotation), also those of an index's platform images;
+  `content.Parse` reads them and `Document.Packages` lists the packages.
+  `env.sboms` caches them by layer digest for the connection; errors are not
+  cached. esc stops a running search (`backer`) before it leaves the view.
 
 ## Testing
 

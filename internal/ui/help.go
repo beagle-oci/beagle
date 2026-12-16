@@ -34,6 +34,7 @@ func helpSections() []helpSection {
 			{":open <repo:tag|@digest>", "open a manifest"},
 			{":referrers <ref>", "referrer tree of a manifest"},
 			{":diff <ref> <ref>", "compare two manifests"},
+			{":find <package>", "search SBOMs for a package"},
 			{":ctx [name]", "list or switch contexts"},
 			{":time [age|timestamp]", "switch the time format"},
 			{":q", "quit"},

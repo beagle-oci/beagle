@@ -14,6 +14,12 @@ type pkg struct {
 	name, version, license, purl, typ string
 }
 
+// Package is a package an SBOM lists. Type is the package URL type, or
+// what the SBOM says the package is (library, operating-system, …).
+type Package struct {
+	Name, Version, Type, License, PURL string
+}
+
 // sbomDocument renders packages as an SBOM document.
 func sbomDocument(format string, fields []Field, pkgs []pkg) *Document {
 	slices.SortStableFunc(pkgs, func(a, b pkg) int {
@@ -23,6 +29,7 @@ func sbomDocument(format string, fields []Field, pkgs []pkg) *Document {
 		Type: "SBOM (" + format + ")",
 		Table: Table{Item: "packages", Columns: []Column{{Title: "NAME"}, {Title: "VERSION", Max: 24},
 			{Title: "TYPE", Max: 10}, {Title: "LICENSE", Max: 28}, {Title: "PURL"}}},
+		Packages: make([]Package, 0, len(pkgs)),
 	}
 	for _, p := range pkgs {
 		typ := p.typ
@@ -30,6 +37,7 @@ func sbomDocument(format string, fields []Field, pkgs []pkg) *Document {
 			typ = t
 		}
 		doc.Rows = append(doc.Rows, Row{Cells: []string{p.name, p.version, typ, p.license, p.purl}, Copy: cmp.Or(p.purl, p.name)})
+		doc.Packages = append(doc.Packages, Package{Name: p.name, Version: p.version, Type: typ, License: p.license, PURL: p.purl})
 	}
 	doc.Fields = append(fields,
 		Field{Label: "Packages", Value: fmt.Sprint(len(pkgs))},
