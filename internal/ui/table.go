@@ -399,6 +399,9 @@ type list[T any] struct {
 	style   func(T) lipgloss.Style
 	// cell optionally styles single cells (return nil for the row style).
 	cell func(item T, col int) *lipgloss.Style
+	// match optionally replaces the filter's match of the row text (the
+	// cells joined by spaces), which is case-insensitive.
+	match func(item T, text, filter string) bool
 }
 
 func newList[T any](cols []column, row func(T) []string, style func(T) lipgloss.Style) *list[T] {
@@ -434,8 +437,11 @@ func (l *list[T]) refresh() {
 				r[c] = sanitize(cell, false)
 			}
 		}
-		if needle != "" && !strings.Contains(strings.ToLower(strings.Join(r, " ")), needle) {
-			continue
+		if needle != "" {
+			text := strings.Join(r, " ")
+			if l.match != nil && !l.match(it, text, l.filter) || l.match == nil && !strings.Contains(strings.ToLower(text), needle) {
+				continue
+			}
 		}
 		l.visible = append(l.visible, i)
 		rows = append(rows, r)

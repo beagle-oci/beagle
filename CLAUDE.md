@@ -117,7 +117,8 @@ internal/ui/         Bubble Tea UI
   vex.go             finds the VEX attached to a report's subject and applies it (content.ApplyVEX)
   compare.go         compare view (space + d, :diff): loads both sides, renders via documentView
   commands.go        commands view (C): ready-made docker/helm/cosign/notation/oras/crane lines to copy
-  files.go           files view (f, enter on a layer): directories of a layer or a whole image
+  files.go           files view (f, enter on a layer): directories of a layer or a whole image;
+                     o sorts by size (sizeOf), / takes size conditions (sizefilter.go, list.match)
   find.go            :find view: scope from the views on the stack, polls the Search (findTick)
   save.go            p: saveRequest, the save prompt, writeNewFile (temp file, digest checked, no overwrite)
   layout.go help.go styles.go keys.go
@@ -427,6 +428,14 @@ install.sh           curl | sh installer for GitHub release binaries
 - Referrer rows of Sigstore-bundle attestations are labeled with their
   predicate type (`dev.sigstore.bundle.predicateType`), since all bundles
   share one artifact type.
+- Files view sizes: `sizeOf` is a file's size or a directory's total
+  (`Tree.Size`); with all paths (`a`) directories have none (-1), since
+  their files are listed too, and links, whiteouts and devices never have
+  one. `o` sorts by it, largest first (stable, so ties keep the name order);
+  size conditions in the filter (`>10M`, `<=1.5K`, `=0`; binary units like
+  `humanSize`) need one. `list.match` lets a view replace the filter's
+  substring match; without size conditions the files view matches exactly
+  like the default.
 - Flex columns are capped at their natural width (water-filling in
   `fitLayout`); the last flex column takes the remaining space. The header
   shortens long info values (down to `minInfoWidth`) before the key hints.

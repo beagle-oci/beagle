@@ -352,3 +352,77 @@ func TestModeString(t *testing.T) {
 		}
 	}
 }
+
+func TestFilesBySize(t *testing.T) {
+	r, _ := filesRegistry(t)
+	h := newHarness(t, r, Options{})
+	h.command("open demo/files:v1")
+	h.key("f")
+	h.expect("root", "files(demo/files:v1)", "<o>", "sort by size")
+
+	// Largest first: var holds the logs, directories count their files.
+	h.key("o")
+	s := h.expect("by-size", "Sorted by size, largest first", "sort by name")
+	if strings.Index(s, "var/") > strings.Index(s, "app/") || strings.Index(s, "app/") > strings.Index(s, "lib -> usr/lib") {
+		t.Errorf("not sorted by size:\n%s", s)
+	}
+	// All paths: the largest files of the image, directories last.
+	h.key("a")
+	s = h.expect("all-by-size", "/var/log/huge.log", "/var/log/big.log")
+	if strings.Index(s, "/var/log/huge.log") > strings.Index(s, "/var/log/big.log") ||
+		strings.Index(s, "/var/log/big.log") > strings.Index(s, "/etc/os-release") ||
+		strings.Index(s, "/etc/os-release") > strings.Index(s, "/app/ ") {
+		t.Errorf("files not by size, directories not last:\n%s", s)
+	}
+
+	// Size conditions in the filter, alone or with text; in all paths
+	// they leave the directories out.
+	h.filter(">300K")
+	s = h.expect("over-300K", "/var/log/huge.log", "/var/log/big.log")
+	for _, not := range []string{"/var/ ", "/app/config.json", "/bin/sh"} {
+		if strings.Contains(s, not) {
+			t.Errorf(">300K shows %s:\n%s", not, s)
+		}
+	}
+	h.key("esc")
+	h.filter("big >=100k <1m")
+	s = h.expect("big", "/var/log/big.log")
+	if strings.Contains(s, "huge.log") {
+		t.Errorf("big >=100k <1m:\n%s", s)
+	}
+	h.key("esc")
+
+	// In a directory the directories count with what they hold.
+	h.key("a")
+	h.filter(">1M")
+	s = h.expect("dirs-over-1M", "var/")
+	if strings.Contains(s, "app/") || strings.Contains(s, "etc/") {
+		t.Errorf("directories over 1M:\n%s", s)
+	}
+	h.key("esc")
+	h.key("o")
+	h.expect("by-name", "Sorted by name", "sort by size")
+}
+
+func TestParseSizeFilter(t *testing.T) {
+	for in, want := range map[string]sizeFilter{
+		"":               {},
+		"Foo  Bar":       {text: "foo  bar"},
+		">10M":           {conds: []sizeCond{{">", 10 << 20}}},
+		"lib >=1.5k .so": {text: "lib .so", conds: []sizeCond{{">=", 1536}}},
+		"<2GiB =0 >1":    {conds: []sizeCond{{"<", 2 << 30}, {"=", 0}, {">", 1}}},
+		">10X >":         {text: ">10x >"},
+		"> 10M <.5kb":    {text: "> 10m", conds: []sizeCond{{"<", 512}}},
+	} {
+		got := parseSizeFilter(in)
+		if got.text != want.text || fmt.Sprint(got.conds) != fmt.Sprint(want.conds) {
+			t.Errorf("%q: %+v, want %+v", in, got, want)
+		}
+	}
+	f := parseSizeFilter(">=1K <2K")
+	for size, want := range map[int64]bool{1023: false, 1024: true, 2047: true, 2048: false} {
+		if f.matches(size) != want {
+			t.Errorf("%d: %v", size, !want)
+		}
+	}
+}
