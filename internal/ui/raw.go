@@ -39,6 +39,8 @@ type rawView struct {
 	plain    string
 	viewport viewport.Model
 	ready    bool
+	// search finds text in content (/, n/N).
+	search textSearch
 }
 
 type rawLoadedMsg struct {
@@ -106,7 +108,11 @@ func (v *rawView) title() string   { return v.name }
 func (v *rawView) subject() string { return v.label }
 
 func (v *rawView) hints() []hint {
-	return []hint{{"↑/↓", "scroll"}, {"←/→", "pan"}, {"g/G", "top/bottom"}, {keys.Save.Help().Key, "save"}}
+	h := []hint{{"↑/↓", "scroll"}, {"←/→", "pan"}, {"g/G", "top/bottom"}, {keys.Save.Help().Key, "save"}}
+	if v.search.query != "" {
+		h = append(h, hintOf(keys.NextMatch))
+	}
+	return h
 }
 
 func (v *rawView) setSize(w, h int) {
@@ -122,7 +128,7 @@ func (v *rawView) setSize(w, h int) {
 		v.viewport.SetHorizontalStep(8)
 		v.ready = true
 		if v.content != "" {
-			v.viewport.SetContent(v.content)
+			v.refresh()
 		}
 		return
 	}
@@ -168,9 +174,8 @@ func (v *rawView) update(e *env, msg tea.Msg) tea.Cmd {
 		}
 		v.data = msg.data
 		v.plain, v.content = formatContent(msg.data)
-		if v.ready {
-			v.viewport.SetContent(v.content)
-		}
+		v.search.setText(v.content)
+		v.refresh()
 	case tea.KeyMsg:
 		switch {
 		case key.Matches(msg, keys.Reload):
@@ -183,13 +188,20 @@ func (v *rawView) update(e *env, msg tea.Msg) tea.Cmd {
 				return nil
 			}
 			return askSave(saveBytes(v.label, v.saveName(), v.data))
+		case key.Matches(msg, keys.NextMatch):
+			return v.step(true)
+		case key.Matches(msg, keys.PrevMatch):
+			return v.step(false)
 		case key.Matches(msg, keys.Top):
 			v.viewport.GotoTop()
+			v.scrolled()
 		case key.Matches(msg, keys.Bottom):
 			v.viewport.GotoBottom()
+			v.scrolled()
 		default:
 			var cmd tea.Cmd
 			v.viewport, cmd = v.viewport.Update(msg)
+			v.scrolled()
 			return cmd
 		}
 	}

@@ -112,6 +112,7 @@ internal/ui/         Bubble Tea UI
   table.go           table widget with per-row styles + filterable list[T]
   safe.go            sanitize: control characters from registries shown as symbols
   projects.go repos.go tags.go manifest.go referrers.go raw.go contexts.go   the screens
+  search.go          / in the raw view (every text shown): textSearch, n/N, matches painted near the view
   verify.go          signature verification in the manifest view
   document.go        content viewer (v): a content.Document as summary + table
   vex.go             finds the VEX attached to a report's subject and applies it (content.ApplyVEX)
@@ -428,6 +429,16 @@ install.sh           curl | sh installer for GitHub release binaries
 - Referrer rows of Sigstore-bundle attestations are labeled with their
   predicate type (`dev.sigstore.bundle.predicateType`), since all bundles
   share one artifact type.
+- Text search: the raw view (manifests, blobs, text files of layers and
+  charts) is a `searcher`, a `filterable` whose `/` searches: the header
+  says "search", the title counts the matches. `textSearch` keeps matches as
+  byte offsets in the lines without escape sequences (lower-case queries
+  match either case, A-Z only, so offsets hold) and paints only those from a
+  screen above to a screen below the view (`highlighted(lo, hi)`), with
+  `ansi.Cut` so the JSON colors around a match stay; `scrolled` repaints
+  when the view leaves that range. A single common letter in 2 MiB of JSON
+  takes about 0.1s this way; painting every match took seconds. As typed,
+  the search starts from the top line shown when it began; `n`/`N` wrap.
 - Files view sizes: `sizeOf` is a file's size or a directory's total
   (`Tree.Size`); with all paths (`a`) directories have none (-1), since
   their files are listed too, and links, whiteouts and devices never have

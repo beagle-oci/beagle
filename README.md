@@ -51,7 +51,8 @@ anything in a registry, and writes local files only when you save something.
 - Push and pull times (**PUSHED**, **PULLED**) where the registry offers them: Harbor,
   Docker Hub and GHCR; Harbor additionally shows the vulnerability scan summary (**VULNS**)
 - Details are loaded only for the tags you look at, so large repositories stay fast
-- Raw JSON view with syntax highlighting for manifests and small blobs (configs, SBOMs, …)
+- Raw JSON view with syntax highlighting for manifests and small blobs (configs, SBOMs, …);
+  `/` searches it and every text file you open, as in vim: `n` and `N` jump between matches
 - Harbor support: browse projects and repositories via the Harbor API (artifact and
   pull counts, public/private, proxy cache projects), no admin rights needed
 - GHCR support: browse the packages of a GitHub user or organization (visibility,
@@ -615,7 +616,8 @@ included.
 
 - `enter` goes into a directory or follows a link, `esc` goes up again
 - `enter` on a text file shows it: small files at once, larger ones (up to
-  1 MiB) after reading their layer again
+  1 MiB) after reading their layer again; `/` searches in it, `n`/`N` jump
+  between the matches
 - `a` lists all paths, so `/` filters across directories; `c` copies a path
 - SIZE is the size of a file, or of everything below a directory; `o`
   sorts by size, largest first, and back by name. With `a` that lists the
@@ -760,7 +762,8 @@ for them.
 | `o`              | Sort tags: registry order / version / newest / name; files: by size / name |
 | `t`              | Show times as timestamps / age                      |
 | `←` `→` / `h` `l` | Scroll columns sideways when they do not fit       |
-| `/`              | Filter the current list                             |
+| `/`              | Filter the current list, or search the text shown   |
+| `n` / `N`        | Next / previous match of a text search              |
 | `:`              | Command mode (`tab` completes)                      |
 | `esc` / `q`      | Back (clears an active filter first)                |
 | `ctrl-r`         | Reload                                              |

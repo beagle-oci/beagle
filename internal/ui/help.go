@@ -23,7 +23,8 @@ func helpSections() []helpSection {
 		return out
 	}
 	return []helpSection{
-		{"GENERAL", b(keys.Command, keys.Filter, keys.Help, keys.Back, keys.Quit, keys.ForceQuit, keys.Reload, keys.Time)},
+		{"GENERAL", slices.Concat(b(keys.Command), []hint{{keys.Filter.Help().Key, "filter, or search in text"}},
+			b(keys.NextMatch, keys.Help, keys.Back, keys.Quit, keys.ForceQuit, keys.Reload, keys.Time))},
 		{"NAVIGATION", b(keys.Up, keys.Down, keys.PageUp, keys.PageDown, keys.Top, keys.Bottom, keys.Left, keys.Right)},
 		{"RESOURCE", slices.Concat(b(keys.Open, keys.Referrers, keys.Raw), []hint{viewHint()}, b(keys.NextTable, keys.Mark, keys.Compare, keys.Subject), []hint{copySaveHint()}, b(keys.ToggleAll, keys.Sort))},
 		{"COMMANDS", []hint{

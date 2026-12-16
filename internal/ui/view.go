@@ -59,6 +59,13 @@ type filterable interface {
 	filter() string
 }
 
+// searcher is a filterable view whose "/" searches instead: it keeps every
+// line and moves to the matches (n/N).
+type searcher interface {
+	filterable
+	searching()
+}
+
 // env gives views access to shared state.
 type env struct {
 	ctx    context.Context
@@ -98,7 +105,6 @@ func (b *baseView) id() int          { return b.vid }
 func (b *baseView) setID(id int)     { b.vid = id }
 func (b *baseView) loading() bool    { return b.busy }
 func (b *baseView) setSize(w, h int) { b.width, b.height = w, h }
-func (b *baseView) count() int       { return -1 }
 func (b *baseView) subject() string  { return "" }
 
 // Messages exchanged between views and the app.
