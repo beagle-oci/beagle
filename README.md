@@ -41,7 +41,8 @@ anything in a registry, and writes local files only when you save something.
   dependencies and README, without downloading anything to disk
 - Layer file browser: the file system of an image with its layers applied (deleted
   files gone, the layer each file comes from) or what a single layer changes, with
-  modes, owners and links; text files open in place
+  modes, owners, links and sizes; sort and filter by size to find the largest files;
+  text files open in place
 - Compare two tags: platforms, layers (with the Dockerfile step that made them), image
   config (env, labels, ports, entrypoint, user), signatures and attachments
 - Copy ready-made commands for what you selected: `docker pull`, `helm pull` and
@@ -616,6 +617,13 @@ included.
 - `enter` on a text file shows it: small files at once, larger ones (up to
   1 MiB) after reading their layer again
 - `a` lists all paths, so `/` filters across directories; `c` copies a path
+- SIZE is the size of a file, or of everything below a directory; `o`
+  sorts by size, largest first, and back by name. With `a` that lists the
+  largest files of the image, the question of what makes it big
+- `/` also takes size conditions: `/>50M` shows what is larger than 50 MiB,
+  `/.so >1M <10M` the `.so` files between 1 and 10 MiB. Operators are `>`,
+  `>=`, `<`, `<=` and `=`, units `K`, `M`, `G` (binary, like the SIZE
+  column); with all paths the directories are left out
 - modes read like `ls -l`; setuid and setgid files stand out
 
 beagle streams the layers, plain tar or gzip, keeps their file lists and
@@ -749,7 +757,7 @@ for them.
 | `p`              | Save the selected layer, manifest or file, or the content shown, to a file |
 | `P`              | Save the tag or manifest with everything attached as an OCI image layout |
 | `a`              | Show/hide `sha256-*` tags (hidden at first), findings resolved by VEX, or all paths in the file browser |
-| `o`              | Sort tags: registry order / version / newest / name |
+| `o`              | Sort tags: registry order / version / newest / name; files: by size / name |
 | `t`              | Show times as timestamps / age                      |
 | `←` `→` / `h` `l` | Scroll columns sideways when they do not fit       |
 | `/`              | Filter the current list                             |

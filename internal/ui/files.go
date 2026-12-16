@@ -64,6 +64,7 @@ type filesView struct {
 	truncated bool
 	dir       string
 	flat      bool
+	bySize    bool
 	list      *list[layers.Entry]
 	progress  *readProgress
 	cancel    context.CancelFunc
@@ -133,6 +134,34 @@ func (v *filesView) init0() {
 		cols = append(cols, column{title: "LAYER", max: 5, right: true})
 	}
 	v.list = newList(cols, v.row, v.style)
+	v.list.match = v.match
+}
+
+// sizeOf is the size an entry sorts and filters by: that of a file, or of
+// the files below a directory. With all paths listed, directories have
+// none (-1): their files are listed too. Links, whiteouts and devices have
+// none either.
+func (v *filesView) sizeOf(e layers.Entry) int64 {
+	switch {
+	case e.IsDir() && v.flat:
+		return -1
+	case e.IsDir(), e.Type == layers.File:
+		return v.tree.Size(e)
+	}
+	return -1
+}
+
+// match filters by text and by size conditions such as >10M (sizeFilter).
+func (v *filesView) match(e layers.Entry, text, filter string) bool {
+	f := parseSizeFilter(filter)
+	if !strings.Contains(strings.ToLower(text), f.text) {
+		return false
+	}
+	if len(f.conds) == 0 {
+		return true
+	}
+	size := v.sizeOf(e)
+	return size >= 0 && f.matches(size)
 }
 
 func (v *filesView) crumb() string   { return "files" }
@@ -145,7 +174,11 @@ func (v *filesView) hints() []hint {
 	if v.flat {
 		all = "directories"
 	}
-	return []hint{{"enter", "open"}, {"a", all}, {"c", "copy path"}, {keys.Save.Help().Key, "save"}}
+	order := "sort by size"
+	if v.bySize {
+		order = "sort by name"
+	}
+	return []hint{{"enter", "open"}, {"a", all}, {keys.Sort.Help().Key, order}, {"c", "copy path"}, {keys.Save.Help().Key, "save"}}
 }
 
 func (v *filesView) setFilter(f string) { v.list.setFilter(f) }
@@ -287,9 +320,10 @@ func (v *filesView) setLayers(descs []ocispec.Descriptor, nums []int, fsys *file
 func (v *filesView) show(dir, sel string) {
 	v.dir = dir
 	var items []layers.Entry
-	if v.flat {
+	switch {
+	case v.flat:
 		items = v.tree.All()
-	} else {
+	default:
 		items = v.tree.Children(dir)
 		slices.SortStableFunc(items, func(a, b layers.Entry) int {
 			// Directories first, as in most file managers.
@@ -301,6 +335,10 @@ func (v *filesView) show(dir, sel string) {
 			}
 			return 0
 		})
+	}
+	if v.bySize {
+		// Largest first; what has no size last, by name as before.
+		slices.SortStableFunc(items, func(a, b layers.Entry) int { return cmp.Compare(v.sizeOf(b), v.sizeOf(a)) })
 	}
 	v.list.cursor, v.list.offset = 0, 0
 	v.list.setItems(items)
@@ -358,6 +396,14 @@ func (v *filesView) handleKey(e *env, msg tea.KeyMsg) tea.Cmd {
 		return nil
 	case key.Matches(msg, keys.ToggleAll):
 		v.toggleFlat()
+	case key.Matches(msg, keys.Sort):
+		v.bySize = !v.bySize
+		sel, _ := v.list.selected()
+		v.show(v.dir, sel.Path)
+		if v.bySize {
+			return flash(flashInfo, "Sorted by size, largest first")
+		}
+		return flash(flashInfo, "Sorted by name")
 	case key.Matches(msg, keys.Copy):
 		if sel, ok := v.list.selected(); ok {
 			copyToClipboard("/" + sel.Path)
