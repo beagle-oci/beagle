@@ -13,6 +13,8 @@ type keyMap struct {
 	Help      key.Binding
 	Command   key.Binding
 	Filter    key.Binding
+	NextMatch key.Binding
+	PrevMatch key.Binding
 	Reload    key.Binding
 	Time      key.Binding
 
@@ -50,6 +52,8 @@ var keys = keyMap{
 	Help:      key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "help")),
 	Command:   key.NewBinding(key.WithKeys(":"), key.WithHelp(":", "command")),
 	Filter:    key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
+	NextMatch: key.NewBinding(key.WithKeys("n"), key.WithHelp("n/N", "next/previous match")),
+	PrevMatch: key.NewBinding(key.WithKeys("N")),
 	Reload:    key.NewBinding(key.WithKeys("ctrl+r"), key.WithHelp("ctrl-r", "reload")),
 	Time:      key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "timestamps / age")),
 

@@ -743,7 +743,10 @@ func (a *App) renderHeader(top view) string {
 	}
 	info = append(info, [2]string{"Signatures", signatures}, [2]string{"beagle", a.opts.Version})
 	hints := append(top.hints(), hintOf(keys.Command))
-	if _, ok := top.(filterable); ok {
+	switch top.(type) {
+	case searcher:
+		hints = append(hints, hint{keys.Filter.Help().Key, "search"})
+	case filterable:
 		hints = append(hints, hintOf(keys.Filter))
 	}
 	hints = append(hints, hintOf(keys.Help), hint{"esc", "back"}, hint{"ctrl-c", "quit"})
