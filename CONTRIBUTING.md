@@ -49,6 +49,9 @@ conventions. It is written for both humans and AI assistants.
   when a registry lacks an API (catalog, referrers), and keep vendor APIs
   such as Harbor's optional.
 - **No secrets on screen.** Never log or display credentials.
+- **TUI first.** New features go into the TUI as a view, a key or a `:`
+  command. `beagle ls`, `pull` and `verify` stay small helpers for scripts;
+  please discuss new subcommands first.
 - **k9s-style UI.** Keep it keyboard-driven and close to k9s conventions:
   `:` commands, `/` filter, `esc` back.
 - **Tests.** New behavior comes with tests. UI tests in `internal/ui` drive

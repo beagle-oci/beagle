@@ -35,6 +35,8 @@ anything in a registry, and writes local files only when you save something.
 - Content viewer: SBOM packages and licenses, SLSA build provenance, vulnerability
   findings and VEX statements as filterable tables, also inside signed attestations;
   VEX documents attached to an image are applied to its scan findings
+- Package search: `:find xz-utils@5.6` lists the images in a repository, a Harbor
+  project or all projects whose attached SBOMs contain the package
 - Helm charts from OCI registries: files, default values with their descriptions,
   dependencies and README, without downloading anything to disk
 - Layer file browser: the file system of an image with its layers applied (deleted
@@ -541,6 +543,41 @@ shown as a list of keys and values. beagle reads documents up to 64 MiB.
 Control characters in what a registry serves show up as symbols (`␛`), so no
 document, file or annotation can send escape sequences to your terminal.
 
+### Finding packages in SBOMs (`:find`)
+
+Which of your images ship `xz-utils` 5.6, or log4j? `:find` searches the
+SBOMs attached to the images on screen and lists every package that
+matches, while it searches:
+
+```text
+:find xz-utils                                  part of a package name
+:find xz-utils@5.6                              with a version: 5.6, 5.6.1, 5.6.0-r0, not 5.60
+:find pkg:maven/org.apache.logging.log4j/log4j-core@2.14   a package URL (its start)
+```
+
+Where it searches depends on where you are: in a tag list, manifest or
+referrer tree the repository; in a repository list the repositories it
+shows, so `/` narrows the search; on Harbor in the project list all
+projects shown, except proxy caches, which would fetch from the registries
+they mirror. The title says what is searched.
+
+Per repository beagle searches the 3 highest tags by version (as `o`
+sorts them; `sha256-*` tags left out), each image once; `a` searches all
+tags. It reads SBOMs attached as referrers or cosign `.sbom` tags, SBOM
+attestations (cosign `attest --type spdxjson|cyclonedx`, Sigstore bundles,
+BuildKit's `--sbom`) and Harbor's generated SBOMs, also those of the platform
+images of an index, in SPDX and CycloneDX. SBOMs inside an image are not
+attached and not found.
+
+The line above the results tells how far it got: repositories, tags and
+SBOMs read, and what could not be read. `esc` stops the search and keeps
+what was found. `enter` opens the SBOM filtered to the package, `s` the
+image, `c`/`C` copy its reference or a command, `p` saves the SBOM and `/`
+filters the results. Every SBOM is read once per session, so a second
+search is quick; each search still asks the registry for the tags and
+attachments of every repository, which on a large registry takes a while
+and can count against rate limits like Docker Hub's.
+
 ### Helm charts
 
 `v` on a chart (in the tag list, the manifest view or the referrer tree)
@@ -733,6 +770,7 @@ for them.
 | `:open <repo:tag\|repo@digest>` | Open a manifest              |
 | `:referrers <ref>`            | Referrer tree of a manifest     |
 | `:diff <ref> <ref>`           | Compare two manifests           |
+| `:find <package>[@version]`   | Search the SBOMs of the repositories shown for a package |
 | `:ctx [name]`                 | List the contexts, or switch to one |
 | `:time [age\|timestamp]`      | Switch the time format (toggles without argument) |
 | `:q`                          | Quit                            |
@@ -811,10 +849,11 @@ See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
 8. Layer file browser (`f`, `enter` on a layer): done for tar and gzip
    layers; zstd to come
 9. Script mode without the TUI: done for `beagle ls` (repositories, tags,
-   manifests; table or JSON) and `beagle verify`; referrer trees to come
+   manifests; table or JSON) and `beagle verify`
 10. Delete / copy / tag operations behind an explicit read-write mode
 11. Downloads: single parts with `p` and whole artifacts with their
     referrers as an OCI image layout (`P`, `beagle pull`): done
+12. Search the SBOMs of many repositories for a package (`:find`): done
 
 ## Contributing
 

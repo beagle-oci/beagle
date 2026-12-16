@@ -464,3 +464,12 @@ func (l *list[T]) selected() (T, bool) {
 }
 
 func (l *list[T]) count() int { return len(l.visible) }
+
+// shown returns the items the filter lets through.
+func (l *list[T]) shown() []T {
+	out := make([]T, len(l.visible))
+	for i, n := range l.visible {
+		out[i] = l.items[n]
+	}
+	return out
+}

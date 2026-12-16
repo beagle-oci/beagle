@@ -28,6 +28,9 @@ type Document struct {
 	// vulnerabilities of an SBOM that also lists them.
 	Table
 	More []Table
+	// Packages are the packages of an SBOM, as its table lists them; nil
+	// for other documents.
+	Packages []Package
 	// statements are the VEX statements of a VEX document, for ApplyVEX.
 	statements []vexStatement
 }

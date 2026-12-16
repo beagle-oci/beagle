@@ -10,6 +10,7 @@ import (
 	"github.com/muesli/termenv"
 	"github.com/opencontainers/go-digest"
 
+	"github.com/beagle-oci/beagle/internal/find"
 	"github.com/beagle-oci/beagle/internal/harbor"
 	"github.com/beagle-oci/beagle/internal/meta"
 	"github.com/beagle-oci/beagle/internal/oci"
@@ -70,6 +71,8 @@ type env struct {
 	lister meta.Lister
 	// verifier verifies cosign signatures. Optional.
 	verifier *sigverify.Verifier
+	// sboms keeps the packages of the SBOMs :find has read.
+	sboms *find.Cache
 }
 
 // lazyLoader views load data for what is currently visible. The app calls
